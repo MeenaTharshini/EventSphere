@@ -18,6 +18,11 @@ const organizerNavigationItems = [
   { label: "Sponsorships", icon: "▣", href: "#sponsorships" },
   { label: "Venues", icon: "⌖", href: "#venues" },
   { label: "Resources", icon: "◇", href: "#resources" },
+  {
+  label: "Resource Optimization",
+  icon: "⟡",
+  href: "#resource-optimization",
+},{ label: "Forecasting", icon: "⧖", href: "#forecasting" },
   { label: "Scheduling", icon: "◷", href: "#scheduling" },
 ];
 

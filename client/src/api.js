@@ -802,3 +802,67 @@ export function deleteSponsorship(id) {
     }
   );
 }
+
+/* =========================================================
+   RESOURCE OPTIMIZATION
+========================================================= */
+
+export function getResourceOptimizationOverview() {
+  return apiRequest("/resource-optimization/overview");
+}
+
+export function getResourceAvailability(params = {}) {
+  const query = new URLSearchParams();
+
+  if (params.start_datetime) {
+    query.set("start_datetime", params.start_datetime);
+  }
+
+  if (params.end_datetime) {
+    query.set("end_datetime", params.end_datetime);
+  }
+
+  if (params.exclude_event_id) {
+    query.set("exclude_event_id", params.exclude_event_id);
+  }
+
+  const suffix = query.toString()
+    ? `?${query.toString()}`
+    : "";
+
+  return apiRequest(
+    `/resource-optimization/availability${suffix}`
+  );
+}
+
+export function getResourceOptimizationConflicts(params = {}) {
+  const query = new URLSearchParams();
+
+  if (params.start_datetime) {
+    query.set("start_datetime", params.start_datetime);
+  }
+
+  if (params.end_datetime) {
+    query.set("end_datetime", params.end_datetime);
+  }
+
+  const suffix = query.toString()
+    ? `?${query.toString()}`
+    : "";
+
+  return apiRequest(
+    `/resource-optimization/conflicts${suffix}`
+  );
+}
+
+export function getResourceRecommendations(payload) {
+  return apiRequest("/resource-optimization/recommendations", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+export const getAttendanceForecast = (months = 6) => {
+  return apiRequest(
+    `/forecasting/attendance?months=${encodeURIComponent(months)}`
+  );
+};

@@ -21,7 +21,10 @@ from routes.vendors import router as vendors_router
 from routes.budgets import router as budgets_router
 from routes.sponsorships import router as sponsorships_router
 from routes.notifications import router as notifications_router
-
+from routes.resource_optimization import (
+    router as resource_optimization_router,
+)
+from routes.forecasting import router as forecasting_router
 # ---------------------------------------------------------
 # SCHEDULER IMPORTS
 # ---------------------------------------------------------
@@ -267,7 +270,8 @@ app.include_router(vendors_router)
 app.include_router(budgets_router)
 app.include_router(sponsorships_router)
 app.include_router(notifications_router)
-
+app.include_router(resource_optimization_router)
+app.include_router(forecasting_router)
 
 # =========================================================
 # ROOT ENDPOINT

@@ -69,6 +69,8 @@ import Sponsorships from "./Sponsorships";
 import Approvals from "./Approvals";
 import Notifications from "./Notifications";
 import Reports from "./Reports";
+import ResourceOptimization from "./ResourceOptimization";
+import Forecasting from "./Forecasting";
 
 import "./Dashboard.css";
 
@@ -2632,7 +2634,12 @@ export default function Dashboard({ user: userProp, onLogout }) {
     case "Resources":
       pageContent = <Resources user={user} />;
       break;
-
+    case "Resource Optimization":
+  pageContent = <ResourceOptimization />;
+  break;
+    case "Forecasting":
+  pageContent = <Forecasting />;
+  break;
     case "Scheduling":
       pageContent = <Scheduling user={user} />;
       break;
