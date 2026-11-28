@@ -24,7 +24,10 @@ from routes.notifications import router as notifications_router
 from routes.resource_optimization import (
     router as resource_optimization_router,
 )
+from routes.testing import router as testing_router
 from routes.forecasting import router as forecasting_router
+
+
 # ---------------------------------------------------------
 # SCHEDULER IMPORTS
 # ---------------------------------------------------------
@@ -272,6 +275,7 @@ app.include_router(sponsorships_router)
 app.include_router(notifications_router)
 app.include_router(resource_optimization_router)
 app.include_router(forecasting_router)
+app.include_router(testing_router)
 
 # =========================================================
 # ROOT ENDPOINT

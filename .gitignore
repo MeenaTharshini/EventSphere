@@ -29,3 +29,23 @@ server/eventsphere.db-journal
 .vscode/
 .DS_Store
 Thumbs.db
+
+# Python virtual environments
+.venv/
+venv/
+python-server/.venv/
+python-server/venv/
+
+# Python cache files
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Python test and coverage output
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Python packaging
+*.egg-info/
+dist/

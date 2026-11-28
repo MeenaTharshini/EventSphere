@@ -866,3 +866,22 @@ export const getAttendanceForecast = (months = 6) => {
     `/forecasting/attendance?months=${encodeURIComponent(months)}`
   );
 };
+
+/* =========================================================
+   TESTING & PERFORMANCE
+========================================================= */
+
+// GET /api/testing/health
+export function getTestingHealth() {
+  return apiRequest("/testing/health");
+}
+
+// GET /api/testing/database
+export function runDatabaseTest() {
+  return apiRequest("/testing/database");
+}
+
+// GET /api/testing/performance
+export function runPerformanceTest() {
+  return apiRequest("/testing/performance");
+}
