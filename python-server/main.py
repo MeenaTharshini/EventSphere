@@ -295,6 +295,20 @@ def root():
 # GET /api/health
 # =========================================================
 
+@app.get("/api/health", tags=["Health"])
+def api_health():
+    return {
+        "success": True,
+        "status": "healthy",
+        "message": "EventSphere API is running.",
+    }
+
+
+# =========================================================
+# DATABASE HEALTH CHECK
+# GET /api/db-health
+# =========================================================
+
 @app.get("/api/db-health", tags=["Health"])
 def database_health():
     try:
@@ -313,7 +327,7 @@ def database_health():
             "success": False,
             "message": "MongoDB connection check failed.",
             "status": "disconnected",
-            "error": str(exc),
+            "error_type": type(exc).__name__,
         }
 
     except Exception as exc:
@@ -321,30 +335,5 @@ def database_health():
             "success": False,
             "message": "Database health check failed.",
             "status": "error",
-            "error": str(exc),
-        }
-
-
-# =========================================================
-# DATABASE HEALTH CHECK
-# GET /api/db-health
-# =========================================================
-
-@app.get("/api/db-health", tags=["Health"])
-def database_health():
-    try:
-        db = app.state.db
-
-        db.command("ping")
-
-        return {
-            "success": True,
-            "message": "MongoDB Atlas is connected!",
-            "database": db.name,
-        }
-
-    except PyMongoError:
-        return {
-            "success": False,
-            "message": "MongoDB connection check failed.",
+            "error_type": type(exc).__name__,
         }

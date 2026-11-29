@@ -1,32 +1,15 @@
-
 import { useMemo, useState } from "react";
-
 import {
   Activity,
-  AlertCircle,
-  BarChart3,
+  AlertTriangle,
   CheckCircle2,
   Clock3,
-  Database,
   Download,
-  FileText,
-  Gauge,
-  LockKeyhole,
   Play,
   RefreshCw,
-  Server,
   ShieldCheck,
-  Smartphone,
-  Users,
   XCircle,
 } from "lucide-react";
-
-import {
-  getTestingHealth,
-  runDatabaseTest,
-  runPerformanceTest,
-} from "./api";
-
 import {
   Area,
   AreaChart,
@@ -37,533 +20,241 @@ import {
   YAxis,
 } from "recharts";
 
+import { runTestingSuite } from "./api";
 import "./SystemTesting.css";
 
-// ------------------------------------------------------
-// BACKEND DIAGNOSTIC TESTS
-// ------------------------------------------------------
-
-const DIAGNOSTIC_TESTS = [
-  {
-    id: "health",
-    title: "Backend API Health",
-    description: "Checks whether the EventSphere testing API is reachable.",
-    icon: Server,
-    run: getTestingHealth,
-  },
-  {
-    id: "database",
-    title: "MongoDB Connectivity",
-    description: "Checks MongoDB database connectivity.",
-    icon: Database,
-    run: runDatabaseTest,
-  },
-  {
-    id: "performance",
-    title: "API Response Time",
-    description: "Measures the response time of a backend request.",
-    icon: Gauge,
-    run: runPerformanceTest,
-  },
+const CATEGORY_ORDER = [
+  "Dashboard",
+  "Reports",
+  "Resource Optimization",
+  "Attendance Forecasting",
+  "Security",
+  "Reliability",
+  "Performance",
+  "Usability",
 ];
 
-// ------------------------------------------------------
-// MANUAL TEST CATEGORIES
-// ------------------------------------------------------
-
-const TEST_CATEGORIES = [
-  {
-    id: "functional",
-    title: "Functional Testing",
-    description: "Verify the main EventSphere application workflows.",
-    icon: CheckCircle2,
-    tests: [
-      "Event creation and scheduling",
-      "Attendee registration",
-      "QR ticket verification",
-      "Vendor management and approvals",
-      "Budget and expense tracking",
-      "Analytics and report generation",
-    ],
-  },
-  {
-    id: "performance",
-    title: "Performance Testing",
-    description: "Verify application response time and API behaviour.",
-    icon: Activity,
-    tests: [
-      "Backend API response time",
-      "Database connectivity",
-      "Repeated API response measurements",
-      "Application behaviour during slow responses",
-    ],
-  },
-  {
-    id: "security",
-    title: "Security Testing",
-    description: "Verify authentication, authorization and input validation.",
-    icon: LockKeyhole,
-    tests: [
-      "User authentication",
-      "Role-based page access",
-      "Protected API access",
-      "Form input validation",
-      "Invalid session handling",
-    ],
-  },
-  {
-    id: "usability",
-    title: "Usability Testing",
-    description: "Verify navigation, layout and responsive behaviour.",
-    icon: Smartphone,
-    tests: [
-      "Desktop layout",
-      "Tablet layout",
-      "Mobile responsiveness",
-      "Form usability and error messages",
-      "Navigation and accessibility",
-    ],
-  },
-  {
-    id: "load",
-    title: "Load Testing",
-    description: "Verify application behaviour with large attendee datasets.",
-    icon: Users,
-    tests: [
-      "10,000+ attendee record simulation",
-      "Large dataset retrieval",
-      "Concurrent request handling",
-      "Database performance under load",
-    ],
-  },
-];
-
-// ------------------------------------------------------
-// HELPER FUNCTIONS
-// ------------------------------------------------------
-
-function formatMilliseconds(value) {
-  if (typeof value !== "number" || !Number.isFinite(value)) {
-    return "N/A";
-  }
-
-  return `${value.toFixed(2)} ms`;
+function formatMs(value) {
+  return typeof value === "number" && Number.isFinite(value)
+    ? `${value.toFixed(2)} ms`
+    : "—";
 }
 
-function getStatusLabel(status) {
-  if (status === "passed") return "Passed";
-  if (status === "failed") return "Failed";
-  return "Not Run";
-}
-
-function getStatusClass(status) {
-  if (status === "passed") return "st-passed";
-  if (status === "failed") return "st-failed";
-  return "st-pending";
-}
-
-// ------------------------------------------------------
-// MAIN COMPONENT
-// ------------------------------------------------------
-
-export default function SystemTesting() {
-  const [diagnosticResults, setDiagnosticResults] = useState({});
-  const [manualResults, setManualResults] = useState({});
-  const [runningTests, setRunningTests] = useState({});
-  const [runningAll, setRunningAll] = useState(false);
-
-  const [performanceHistory, setPerformanceHistory] = useState([]);
-  const [activeCategory, setActiveCategory] = useState("all");
-  const [lastRun, setLastRun] = useState(null);
-
-  // ----------------------------------------------------
-  // RUN ONE BACKEND DIAGNOSTIC
-  // ----------------------------------------------------
-
-  async function executeDiagnostic(test) {
-    const startedAt = performance.now();
-
-    setRunningTests((previous) => ({
-      ...previous,
-      [test.id]: true,
-    }));
-
+function collectStylesheetText() {
+  let text = "";
+  for (const sheet of Array.from(document.styleSheets)) {
     try {
-      const data = await test.run();
-
-      const elapsed = performance.now() - startedAt;
-
-      const passed =
-        data?.success !== false &&
-        data?.status !== "failed" &&
-        data?.status !== "error";
-
-      const backendResponseTime = Number(data?.response_time_ms);
-
-      const responseTime =
-        Number.isFinite(backendResponseTime) &&
-        backendResponseTime >= 0
-          ? backendResponseTime
-          : elapsed;
-
-      const result = {
-        status: passed ? "passed" : "failed",
-        message:
-          data?.message ||
-          (passed
-            ? "Test completed successfully."
-            : "Test failed."),
-        responseTime,
-        checkedAt: new Date().toLocaleString(),
-        details: data,
-      };
-
-      setDiagnosticResults((previous) => ({
-        ...previous,
-        [test.id]: result,
-      }));
-
-      // Store actual performance measurements.
-      if (test.id === "performance" && passed) {
-        setPerformanceHistory((previous) => [
-          ...previous,
-          {
-            sample: previous.length + 1,
-            responseTime: Number(responseTime.toFixed(2)),
-            label: new Date().toLocaleTimeString(),
-          },
-        ].slice(-10));
+      for (const rule of Array.from(sheet.cssRules || [])) {
+        text += `${rule.cssText}\n`;
       }
-
-      return result;
-    } catch (error) {
-      const result = {
-        status: "failed",
-        message: error?.message || "Unable to connect to backend.",
-        responseTime: null,
-        checkedAt: new Date().toLocaleString(),
-        details: null,
-      };
-
-      setDiagnosticResults((previous) => ({
-        ...previous,
-        [test.id]: result,
-      }));
-
-      return result;
-    } finally {
-      setRunningTests((previous) => ({
-        ...previous,
-        [test.id]: false,
-      }));
+    } catch {
+      // A cross-origin stylesheet cannot be inspected by the browser.
     }
   }
+  return text;
+}
 
-  // ----------------------------------------------------
-  // RUN ALL BACKEND DIAGNOSTICS
-  // ----------------------------------------------------
+function runBrowserChecks() {
+  const checks = [];
+  const styles = collectStylesheetText();
+  const viewport = document.querySelector('meta[name="viewport"]');
 
-  async function runAllDiagnostics() {
-    if (runningAll) return;
+  const hasMobileRules = /max-width\s*:\s*(380|650)px/i.test(styles);
+  const hasTabletRules = /max-width\s*:\s*1100px/i.test(styles);
 
-    setRunningAll(true);
+  checks.push({
+    id: "viewport_meta",
+    category: "Usability",
+    title: "Responsive viewport configuration",
+    status: viewport ? "passed" : "failed",
+    message: viewport
+      ? "Viewport meta tag is present."
+      : "Viewport meta tag is missing from index.html.",
+    duration_ms: 0,
+    metrics: {},
+  });
 
-    try {
-      for (const test of DIAGNOSTIC_TESTS) {
-        await executeDiagnostic(test);
-      }
+  checks.push({
+    id: "responsive_css",
+    category: "Usability",
+    title: "Responsive CSS breakpoints",
+    status: hasMobileRules && hasTabletRules ? "passed" : "failed",
+    message:
+      hasMobileRules && hasTabletRules
+        ? "Mobile and tablet responsive breakpoints were found in loaded stylesheets."
+        : "Expected mobile and tablet breakpoints were not both found in loaded stylesheets.",
+    duration_ms: 0,
+    metrics: {
+      mobile_breakpoint_found: hasMobileRules,
+      tablet_breakpoint_found: hasTabletRules,
+      current_viewport_width: window.innerWidth,
+    },
+  });
 
-      setLastRun(new Date().toLocaleString());
-    } finally {
-      setRunningAll(false);
-    }
-  }
-
-  // ----------------------------------------------------
-  // RECORD MANUAL TEST RESULTS
-  // ----------------------------------------------------
-
-  function recordManualResult(categoryId, testName, status) {
-    const key = `${categoryId}:${testName}`;
-
-    setManualResults((previous) => ({
-      ...previous,
-      [key]: {
-        status,
-        checkedAt: new Date().toLocaleString(),
-      },
-    }));
-  }
-
-  // ----------------------------------------------------
-  // DIAGNOSTIC SUMMARY
-  // ----------------------------------------------------
-
-  const diagnosticSummary = useMemo(() => {
-    const results = Object.values(diagnosticResults);
-
-    const passed = results.filter(
-      (result) => result.status === "passed"
-    ).length;
-
-    const failed = results.filter(
-      (result) => result.status === "failed"
-    ).length;
-
-    return {
-      total: results.length,
-      passed,
-      failed,
-      successRate:
-        results.length > 0
-          ? ((passed / results.length) * 100).toFixed(1)
-          : null,
-    };
-  }, [diagnosticResults]);
-
-  // ----------------------------------------------------
-  // AVERAGE RESPONSE TIME
-  // ----------------------------------------------------
-
-  const averageResponseTime = useMemo(() => {
-    const values = performanceHistory.map(
-      (item) => item.responseTime
-    );
-
-    if (values.length === 0) return null;
-
-    return (
-      values.reduce((total, value) => total + value, 0) /
-      values.length
-    );
-  }, [performanceHistory]);
-
-  // ----------------------------------------------------
-  // MANUAL TEST SUMMARY
-  // ----------------------------------------------------
-
-  const manualSummary = useMemo(() => {
-    const results = Object.values(manualResults);
-
-    return {
-      total: results.length,
-      passed: results.filter(
-        (item) => item.status === "passed"
-      ).length,
-      failed: results.filter(
-        (item) => item.status === "failed"
-      ).length,
-    };
-  }, [manualResults]);
-
-  // ----------------------------------------------------
-  // OVERALL SUMMARY
-  // ----------------------------------------------------
-
-  const allRecordedTests = {
-    total: diagnosticSummary.total + manualSummary.total,
-    passed: diagnosticSummary.passed + manualSummary.passed,
-    failed: diagnosticSummary.failed + manualSummary.failed,
-  };
-
-  const overallSuccessRate =
-    allRecordedTests.total > 0
-      ? (
-          (allRecordedTests.passed / allRecordedTests.total) *
-          100
-        ).toFixed(1)
-      : null;
-
-  // ----------------------------------------------------
-  // CATEGORY STATISTICS
-  // ----------------------------------------------------
-
-  function getCategoryStats(category) {
-    const results = category.tests
-      .map((test) => manualResults[`${category.id}:${test}`])
-      .filter(Boolean);
-
-    const passed = results.filter(
-      (item) => item.status === "passed"
-    ).length;
-
-    const failed = results.filter(
-      (item) => item.status === "failed"
-    ).length;
-
-    return {
-      completed: results.length,
-      passed,
-      failed,
-      total: category.tests.length,
-      status:
-        failed > 0
-          ? "failed"
-          : results.length === category.tests.length
-            ? "passed"
-            : results.length > 0
-              ? "in-progress"
-              : "pending",
-    };
-  }
-
-  // ----------------------------------------------------
-  // SECURITY STATISTICS
-  // ----------------------------------------------------
-
-  const securityCategory = TEST_CATEGORIES.find(
-    (item) => item.id === "security"
+  const unnamedButtons = Array.from(document.querySelectorAll("button")).filter(
+    (button) =>
+      !String(button.innerText || "").trim() &&
+      !button.getAttribute("aria-label") &&
+      !button.getAttribute("title")
   );
 
-  const securityStats = getCategoryStats(securityCategory);
+  checks.push({
+    id: "button_accessibility",
+    category: "Usability",
+    title: "System Testing page button labels",
+    status: unnamedButtons.length === 0 ? "passed" : "failed",
+    message:
+      unnamedButtons.length === 0
+        ? "All buttons on the current System Testing page have accessible names."
+        : `${unnamedButtons.length} button(s) on the current page have no accessible name.`,
+    duration_ms: 0,
+    metrics: {
+      buttons_checked: document.querySelectorAll("button").length,
+      unnamed_buttons: unnamedButtons.length,
+    },
+  });
 
-  // ----------------------------------------------------
-  // DOWNLOAD TEST REPORT
-  // ----------------------------------------------------
+  const main = document.querySelector("main");
+  checks.push({
+    id: "main_landmark",
+    category: "Usability",
+    title: "Main page landmark",
+    status: main ? "passed" : "failed",
+    message: main
+      ? "A main landmark is present on the current page."
+      : "The current page does not contain a main landmark.",
+    duration_ms: 0,
+    metrics: {},
+  });
 
-  function downloadReport() {
-    const lines = [
-      "EVENTSPHERE - MILESTONE 4 DAY 5 TEST REPORT",
-      `Generated: ${new Date().toLocaleString()}`,
-      "",
-      "BACKEND DIAGNOSTICS",
-      "",
-    ];
+  return checks;
+}
 
-    DIAGNOSTIC_TESTS.forEach((test) => {
-      const result = diagnosticResults[test.id];
+export default function SystemTesting() {
+  const [suite, setSuite] = useState(null);
+  const [browserChecks, setBrowserChecks] = useState([]);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState("");
+  const [lastRun, setLastRun] = useState(null);
 
-      lines.push(
-        `${test.title}: ${
-          result ? getStatusLabel(result.status) : "Not Run"
-        }`
-      );
+  async function runFullDiagnostics() {
+    if (loading) return;
 
-      if (result) {
-        lines.push(`Message: ${result.message}`);
+    setLoading(true);
+    setError("");
+    setSuite(null);
+    setBrowserChecks([]);
 
-        if (result.responseTime !== null) {
-          lines.push(
-            `Response time: ${formatMilliseconds(result.responseTime)}`
-          );
-        }
+    const browserStarted = performance.now();
+    const localChecks = runBrowserChecks().map((item) => ({
+      ...item,
+      duration_ms: Number((performance.now() - browserStarted).toFixed(3)),
+    }));
 
-        lines.push(`Checked at: ${result.checkedAt}`);
+    try {
+      const response = await runTestingSuite();
+      if (!response || !Array.isArray(response.results)) {
+        throw new Error("The backend returned an unexpected testing result.");
       }
 
-      lines.push("");
+      setSuite(response);
+      setBrowserChecks(localChecks);
+      setLastRun(new Date().toLocaleString());
+    } catch (err) {
+      setBrowserChecks(localChecks);
+      setError(err?.message || "Unable to run the testing suite.");
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  const allResults = useMemo(
+    () => [...(suite?.results || []), ...browserChecks],
+    [suite, browserChecks]
+  );
+
+  const summary = useMemo(() => {
+    const passed = allResults.filter((item) => item.status === "passed").length;
+    const failed = allResults.filter((item) => item.status === "failed").length;
+    const total = allResults.length;
+    return {
+      total,
+      passed,
+      failed,
+      rate: total ? Number(((passed / total) * 100).toFixed(1)) : null,
+    };
+  }, [allResults]);
+
+  const performanceData = useMemo(() => {
+    return allResults
+      .filter((item) => item.category === "Performance" && item.duration_ms != null)
+      .map((item, index) => ({
+        sample: index + 1,
+        name: item.title,
+        duration: Number(item.duration_ms) || 0,
+      }));
+  }, [allResults]);
+
+  function downloadReport() {
+    if (!allResults.length) return;
+
+    const lines = [
+      "EVENTSPHERE - MILESTONE 4 DAY 5 AUTOMATED TEST REPORT",
+      `Generated: ${new Date().toLocaleString()}`,
+      `Backend run ID: ${suite?.run_id || "Not available"}`,
+      "",
+      `Total executed: ${summary.total}`,
+      `Passed: ${summary.passed}`,
+      `Failed: ${summary.failed}`,
+      `Success rate: ${summary.rate ?? 0}%`,
+      "",
+      "TEST DETAILS",
+      ...allResults.flatMap((item) => [
+        "",
+        `[${item.status.toUpperCase()}] ${item.category} - ${item.title}`,
+        item.message,
+        `Duration: ${formatMs(item.duration_ms)}`,
+        JSON.stringify(item.metrics || {}),
+      ]),
+      "",
+      "LIMITATIONS",
+      ...(suite?.limitations || [
+        "Only checks shown in this report were executed.",
+        "Real-device visual testing and destructive end-to-end workflows require separate controlled testing.",
+      ]),
+    ];
+
+    const blob = new Blob([lines.join("\n")], {
+      type: "text/plain;charset=utf-8",
     });
-
-    lines.push("MANUAL TESTING");
-
-    TEST_CATEGORIES.forEach((category) => {
-      lines.push("");
-      lines.push(category.title);
-
-      category.tests.forEach((testName) => {
-        const result =
-          manualResults[`${category.id}:${testName}`];
-
-        lines.push(
-          `${testName}: ${
-            result ? getStatusLabel(result.status) : "Not Run"
-          }`
-        );
-      });
-    });
-
-    lines.push("");
-    lines.push("SUMMARY");
-    lines.push(`Recorded test cases: ${allRecordedTests.total}`);
-    lines.push(`Passed: ${allRecordedTests.passed}`);
-    lines.push(`Failed: ${allRecordedTests.failed}`);
-    lines.push(
-      `Success rate: ${overallSuccessRate ?? "N/A"}%`
-    );
-    lines.push(
-      "Note: Unexecuted tests are not included in the success rate."
-    );
-    lines.push(
-      "10,000+ attendee load testing must be separately executed."
-    );
-
-    const blob = new Blob(
-      [lines.join("\n")],
-      { type: "text/plain;charset=utf-8" }
-    );
-
     const url = URL.createObjectURL(blob);
-    const link = document.createElement("a");
-
-    link.href = url;
-    link.download = "EventSphere-Day5-Test-Report.txt";
-
-    document.body.appendChild(link);
-    link.click();
-    link.remove();
-
+    const anchor = document.createElement("a");
+    anchor.href = url;
+    anchor.download = "EventSphere-Milestone-4-Day-5-Test-Report.txt";
+    document.body.appendChild(anchor);
+    anchor.click();
+    anchor.remove();
     URL.revokeObjectURL(url);
   }
 
-  // ----------------------------------------------------
-  // RESET RESULTS
-  // ----------------------------------------------------
-
-  function resetResults() {
-    if (runningAll || Object.values(runningTests).some(Boolean)) {
-      return;
-    }
-
-    setDiagnosticResults({});
-    setManualResults({});
-    setPerformanceHistory([]);
-    setLastRun(null);
-    setActiveCategory("all");
-  }
-
-  // ----------------------------------------------------
-  // CATEGORY FILTER
-  // ----------------------------------------------------
-
-  const filteredCategories =
-    activeCategory === "all"
-      ? TEST_CATEGORIES
-      : TEST_CATEGORIES.filter(
-          (category) => category.id === activeCategory
-        );
-
-  const totalDefinedTests = TEST_CATEGORIES.reduce(
-    (total, category) => total + category.tests.length,
-    0
-  );
-
-  const recordedManualCount = manualSummary.total;
-
-  // ----------------------------------------------------
-  // RENDER
-  // ----------------------------------------------------
+  const groupedResults = CATEGORY_ORDER.map((category) => ({
+    category,
+    results: allResults.filter((item) => item.category === category),
+  })).filter((group) => group.results.length > 0);
 
   return (
     <main className="system-testing-page">
-
-      {/* HEADER */}
-
       <header className="st-header">
         <div className="st-header-left">
           <div className="st-header-icon">
-            <ShieldCheck size={32} />
+            <ShieldCheck size={30} />
           </div>
-
           <div>
-            <span className="st-eyebrow">
-              MILESTONE 4 · DAY 5
-            </span>
-
+            <span className="st-eyebrow">MILESTONE 4 · DAY 5</span>
             <h1>Testing &amp; Performance</h1>
-
             <p>
-              Ensure quality, security and optimal performance
-              of the EventSphere application.
+              Automated diagnostics for dashboard, reports, optimization,
+              forecasting, security, reliability, performance and usability.
             </p>
           </div>
         </div>
@@ -572,725 +263,244 @@ export default function SystemTesting() {
           <button
             type="button"
             className="st-secondary-button"
-            onClick={resetResults}
-            disabled={
-              runningAll || Object.values(runningTests).some(Boolean)
-            }
+            onClick={downloadReport}
+            disabled={!allResults.length}
           >
-            <RefreshCw size={16} />
-            Reset
+            <Download size={16} />
+            Download Report
           </button>
-
           <button
             type="button"
             className="st-primary-button"
-            onClick={runAllDiagnostics}
-            disabled={runningAll}
+            onClick={runFullDiagnostics}
+            disabled={loading}
           >
-            <Play size={16} />
-
-            {runningAll ? "Running..." : "Run Full Diagnostics"}
+            {loading ? <RefreshCw size={16} className="st-spinning" /> : <Play size={16} />}
+            {loading ? "Running Complete Suite..." : "Run Full Diagnostics"}
           </button>
         </div>
       </header>
 
-      {/* SUMMARY CARDS */}
+      {error && (
+        <div className="st-error-banner" role="alert">
+          <AlertTriangle size={18} />
+          <span>{error}</span>
+        </div>
+      )}
 
       <section className="st-summary-grid">
-
         <article className="st-summary-card st-green">
-          <div className="st-summary-icon">
-            <CheckCircle2 size={25} />
-          </div>
-
+          <div className="st-summary-icon"><CheckCircle2 size={24} /></div>
           <div>
             <span>Test Success Rate</span>
-
-            <strong>
-              {overallSuccessRate === null
-                ? "—"
-                : `${overallSuccessRate}%`}
-            </strong>
-
-            <small>
-              {allRecordedTests.passed} passed ·{" "}
-              {allRecordedTests.failed} failed
-            </small>
+            <strong>{summary.rate === null ? "—" : `${summary.rate}%`}</strong>
+            <small>{summary.passed} passed · {summary.failed} failed</small>
           </div>
         </article>
 
         <article className="st-summary-card st-purple">
-          <div className="st-summary-icon">
-            <Clock3 size={25} />
-          </div>
-
+          <div className="st-summary-icon"><Activity size={24} /></div>
           <div>
-            <span>Avg Response Time</span>
-
-            <strong>
-              {averageResponseTime === null
-                ? "—"
-                : formatMilliseconds(averageResponseTime)}
-            </strong>
-
-            <small>
-              {performanceHistory.length} measured samples
-            </small>
+            <span>Tests Executed</span>
+            <strong>{summary.total}</strong>
+            <small>{suite?.summary?.total || 0} backend · {browserChecks.length} browser</small>
           </div>
         </article>
 
         <article className="st-summary-card st-blue">
-          <div className="st-summary-icon">
-            <BarChart3 size={25} />
-          </div>
-
+          <div className="st-summary-icon"><Clock3 size={24} /></div>
           <div>
-            <span>Performance Score</span>
-            <strong>Not rated</strong>
-
-            <small>No scoring benchmark configured</small>
+            <span>Suite Duration</span>
+            <strong>{suite ? formatMs(suite.summary?.duration_ms) : "—"}</strong>
+            <small>Backend execution time</small>
           </div>
         </article>
 
         <article className="st-summary-card st-orange">
-          <div className="st-summary-icon">
-            <LockKeyhole size={25} />
-          </div>
-
+          <div className="st-summary-icon"><ShieldCheck size={24} /></div>
           <div>
-            <span>Security Status</span>
-
+            <span>Security Checks</span>
             <strong>
-              {securityStats.status === "passed"
-                ? "Completed"
-                : securityStats.status === "failed"
-                  ? "Issues Found"
-                  : "Pending"}
+              {allResults.filter((item) => item.category === "Security").length || "—"}
             </strong>
-
-            <small>
-              {securityStats.completed}/{securityStats.total} checks
-              recorded
-            </small>
+            <small>Authentication configuration and route guards</small>
           </div>
         </article>
-
       </section>
 
-      {/* PERFORMANCE AND BACKEND DIAGNOSTICS */}
-
       <section className="st-main-grid">
-
-        {/* PERFORMANCE CHART */}
-
         <article className="st-panel st-performance-panel">
           <div className="st-panel-heading">
             <div>
-              <h2>
-                <Activity size={20} />
-                Performance Overview
-              </h2>
-
-              <p>
-                Actual response-time measurements from executed
-                performance checks.
-              </p>
+              <h2><Activity size={19} /> Performance Overview</h2>
+              <p>Measured execution times from the latest completed run.</p>
             </div>
-
-            <span className="st-live-label">
-              Measured data
-            </span>
+            <span className="st-live-label">Actual run data</span>
           </div>
 
-          {performanceHistory.length > 0 ? (
+          {performanceData.length ? (
             <div className="st-chart">
               <ResponsiveContainer width="100%" height="100%">
-                <AreaChart data={performanceHistory}>
-                  <defs>
-                    <linearGradient
-                      id="stResponseGradient"
-                      x1="0"
-                      y1="0"
-                      x2="0"
-                      y2="1"
-                    >
-                      <stop
-                        offset="0%"
-                        stopColor="#6945e8"
-                        stopOpacity={0.28}
-                      />
-
-                      <stop
-                        offset="95%"
-                        stopColor="#6945e8"
-                        stopOpacity={0.02}
-                      />
-                    </linearGradient>
-                  </defs>
-
-                  <CartesianGrid
-                    strokeDasharray="3 3"
-                    stroke="#e9eaf3"
-                  />
-
-                  <XAxis
-                    dataKey="sample"
-                    tickFormatter={(value) => `#${value}`}
-                    tick={{ fontSize: 11, fill: "#777c92" }}
-                  />
-
-                  <YAxis
-                    tick={{ fontSize: 11, fill: "#777c92" }}
-                    width={55}
-                    label={{
-                      value: "Milliseconds",
-                      angle: -90,
-                      position: "insideLeft",
-                      style: {
-                        fontSize: 11,
-                        fill: "#777c92",
-                      },
-                    }}
-                  />
-
+                <AreaChart data={performanceData}>
+                  <CartesianGrid strokeDasharray="3 3" />
+                  <XAxis dataKey="sample" tickFormatter={(value) => `#${value}`} />
+                  <YAxis />
                   <Tooltip
-                    formatter={(value) => [
+                    labelFormatter={(value) => `Test ${value}`}
+                    formatter={(value, _name, item) => [
                       `${Number(value).toFixed(2)} ms`,
-                      "Response time",
+                      item?.payload?.name || "Duration",
                     ]}
-                    labelFormatter={(value) => `Sample ${value}`}
                   />
-
                   <Area
                     type="monotone"
-                    dataKey="responseTime"
+                    dataKey="duration"
                     stroke="#7047eb"
-                    strokeWidth={3}
-                    fill="url(#stResponseGradient)"
-                    activeDot={{ r: 6 }}
+                    fill="#e9e2ff"
+                    strokeWidth={2}
                   />
                 </AreaChart>
               </ResponsiveContainer>
             </div>
           ) : (
             <div className="st-empty-chart">
-              <BarChart3 size={36} />
-
-              <strong>No performance measurements yet</strong>
-
-              <p>
-                Run the backend response-time test to generate
-                your actual performance chart.
-              </p>
-
-              <button
-                type="button"
-                onClick={() =>
-                  executeDiagnostic(DIAGNOSTIC_TESTS[2])
-                }
-                disabled={runningTests.performance || runningAll}
-              >
-                <Play size={14} />
-                {runningTests.performance
-                  ? "Running..."
-                  : "Run Performance Test"}
-              </button>
+              <Activity size={34} />
+              <strong>No test measurements yet</strong>
+              <p>Click Run Full Diagnostics to execute the complete automated suite.</p>
             </div>
           )}
-
           <div className="st-chart-footer">
-            <span>
-              <span className="st-legend-dot" />
-              API response time
-            </span>
-
-            <span>
-              {performanceHistory.length} samples collected
-            </span>
+            <span><span className="st-legend-dot" /> Test execution duration</span>
+            <span>{performanceData.length} measurements</span>
           </div>
         </article>
-
-        {/* BACKEND DIAGNOSTICS */}
 
         <article className="st-panel st-diagnostics-panel">
           <div className="st-panel-heading">
             <div>
-              <h2>
-                <ShieldCheck size={20} />
-                Backend Test Results
-              </h2>
-
-              <p>Live diagnostic checks</p>
+              <h2><ShieldCheck size={19} /> Latest Run Summary</h2>
+              <p>Results returned by the backend and browser checks.</p>
             </div>
           </div>
-
           <div className="st-diagnostic-list">
-            {DIAGNOSTIC_TESTS.map((test) => {
-              const Icon = test.icon;
-              const result = diagnosticResults[test.id];
-              const isRunning = Boolean(runningTests[test.id]);
-
-              return (
-                <div className="st-diagnostic-row" key={test.id}>
-                  <div className="st-diagnostic-icon">
-                    <Icon size={19} />
-                  </div>
-
-                  <div className="st-diagnostic-info">
-                    <strong>{test.title}</strong>
-
-                    <small>
-                      {result
-                        ? result.message
-                        : "Waiting for test execution"}
-                    </small>
-
-                    {result?.responseTime !== null &&
-                      result?.responseTime !== undefined && (
-                        <small>
-                          Response: {formatMilliseconds(result.responseTime)}
-                        </small>
-                      )}
-                  </div>
-
-                  <span
-                    className={`st-status ${getStatusClass(
-                      result?.status
-                    )}`}
-                  >
-                    {isRunning
-                      ? "Running"
-                      : getStatusLabel(result?.status)}
-                  </span>
-
-                  <button
-                    type="button"
-                    className="st-icon-button"
-                    title={`Run ${test.title}`}
-                    onClick={() => executeDiagnostic(test)}
-                    disabled={isRunning || runningAll}
-                  >
-                    <RefreshCw
-                      size={15}
-                      className={isRunning ? "st-spinning" : ""}
-                    />
-                  </button>
+            {[
+              ["Passed", summary.passed, CheckCircle2, "st-green-icon"],
+              ["Failed", summary.failed, XCircle, "st-red-icon"],
+              ["Executed", summary.total, Activity, ""],
+            ].map(([label, value, Icon, className]) => (
+              <div className="st-diagnostic-row" key={label}>
+                <div className="st-diagnostic-icon"><Icon size={18} /></div>
+                <div className="st-diagnostic-info">
+                  <strong>{label}</strong>
+                  <small>{label === "Executed" ? "Automated checks completed" : "Current run result count"}</small>
                 </div>
+                <strong className={className}>{value}</strong>
+              </div>
+            ))}
+          </div>
+          <div className="st-diagnostic-footer">
+            {suite
+              ? `Backend status: ${suite.status}`
+              : "No completed diagnostics in this session."}
+          </div>
+          {lastRun && <div className="st-last-run">Last run: {lastRun}</div>}
+        </article>
+      </section>
+
+      <section className="st-panel st-categories-panel">
+        <div className="st-panel-heading">
+          <div>
+            <h2><CheckCircle2 size={19} /> Complete Test Results</h2>
+            <p>
+              Every row below is an executed check. A category with no result has not been
+              represented as passed.
+            </p>
+          </div>
+          <span className="st-category-progress">
+            {summary.total ? `${summary.passed}/${summary.total} passed` : "Awaiting run"}
+          </span>
+        </div>
+
+        {!allResults.length ? (
+          <div className="st-empty-chart">
+            <ShieldCheck size={34} />
+            <strong>Testing suite is ready</strong>
+            <p>Press Run Full Diagnostics. Backend checks and current-page browser checks will run and the statistics will update here.</p>
+          </div>
+        ) : (
+          <div className="st-category-list">
+            {groupedResults.map(({ category, results }) => {
+              const passed = results.filter((item) => item.status === "passed").length;
+              const failed = results.length - passed;
+              return (
+                <article className="st-category-card" key={category}>
+                  <div className="st-category-top">
+                    <div className="st-category-title">
+                      <div className="st-category-icon"><Activity size={20} /></div>
+                      <div>
+                        <h3>{category}</h3>
+                        <p>{results.length} checks executed · {passed} passed · {failed} failed</p>
+                      </div>
+                    </div>
+                    <span className={`st-status ${failed ? "st-failed" : "st-passed"}`}>
+                      {failed ? "Issues Found" : "Passed"}
+                    </span>
+                  </div>
+                  <div className="st-progress-track">
+                    <div
+                      className="st-progress-fill"
+                      style={{ width: `${(passed / results.length) * 100}%` }}
+                    />
+                  </div>
+                  <div className="st-manual-test-list">
+                    {results.map((item) => (
+                      <div className="st-manual-test-row st-automated-result" key={item.id}>
+                        <div className="st-manual-test-name">
+                          {item.status === "passed"
+                            ? <CheckCircle2 size={16} className="st-green-icon" />
+                            : <XCircle size={16} className="st-red-icon" />}
+                          <div>
+                            <strong>{item.title}</strong>
+                            <small>{item.message}</small>
+                            {item.metrics && Object.keys(item.metrics).length > 0 && (
+                              <small className="st-metrics-line">
+                                {Object.entries(item.metrics)
+                                  .filter(([, value]) => ["string", "number", "boolean"].includes(typeof value))
+                                  .map(([key, value]) => `${key.replaceAll("_", " ")}: ${value}`)
+                                  .join(" · ")}
+                              </small>
+                            )}
+                          </div>
+                        </div>
+                        <div className="st-manual-actions">
+                          <span className={`st-status ${item.status === "passed" ? "st-passed" : "st-failed"}`}>
+                            {item.status}
+                          </span>
+                          <small>{formatMs(item.duration_ms)}</small>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </article>
               );
             })}
           </div>
-
-          <div className="st-diagnostic-footer">
-            {diagnosticSummary.total === 3 &&
-            diagnosticSummary.failed === 0 ? (
-              <>
-                <CheckCircle2 size={18} />
-                All backend diagnostics passed.
-              </>
-            ) : (
-              <>
-                <AlertCircle size={18} />
-                {diagnosticSummary.total}/3 diagnostics completed.
-              </>
-            )}
-          </div>
-        </article>
-
-      </section>
-
-      {/* TESTING CATEGORIES */}
-
-      <section className="st-panel st-categories-panel">
-
-        <div className="st-panel-heading st-category-heading">
-          <div>
-            <h2>
-              <FileText size={20} />
-              Day 5 Testing Categories
-            </h2>
-
-            <p>
-              Record results after executing the corresponding
-              application tests.
-            </p>
-          </div>
-
-          <div className="st-category-progress">
-            {recordedManualCount}/{totalDefinedTests} recorded
-          </div>
-        </div>
-
-        {/* FILTER TABS */}
-
-        <div className="st-filter-tabs">
-          {[
-            { id: "all", label: "All Tests" },
-            { id: "functional", label: "Functional" },
-            { id: "performance", label: "Performance" },
-            { id: "security", label: "Security" },
-            { id: "usability", label: "Usability" },
-            { id: "load", label: "Load Testing" },
-          ].map((filter) => (
-            <button
-              key={filter.id}
-              type="button"
-              className={
-                activeCategory === filter.id
-                  ? "st-filter-active"
-                  : ""
-              }
-              onClick={() => setActiveCategory(filter.id)}
-            >
-              {filter.label}
-            </button>
-          ))}
-        </div>
-
-        {/* CATEGORY CARDS */}
-
-        <div className="st-category-list">
-          {filteredCategories.map((category) => {
-            const Icon = category.icon;
-            const stats = getCategoryStats(category);
-
-            return (
-              <article
-                className="st-category-card"
-                key={category.id}
-              >
-                <div className="st-category-top">
-                  <div className="st-category-title">
-                    <div className="st-category-icon">
-                      <Icon size={21} />
-                    </div>
-
-                    <div>
-                      <h3>{category.title}</h3>
-                      <p>{category.description}</p>
-                    </div>
-                  </div>
-
-                  <span
-                    className={`st-status ${getStatusClass(
-                      stats.status === "in-progress"
-                        ? null
-                        : stats.status
-                    )}`}
-                  >
-                    {stats.status === "in-progress"
-                      ? "In Progress"
-                      : getStatusLabel(stats.status)}
-                  </span>
-                </div>
-
-                {/* PROGRESS BAR */}
-
-                <div className="st-progress-track">
-                  <div
-                    className="st-progress-fill"
-                    style={{
-                      width: `${
-                        (stats.completed / stats.total) * 100
-                      }%`,
-                    }}
-                  />
-                </div>
-
-                <div className="st-category-count">
-                  {stats.completed}/{stats.total} tests recorded
-
-                  <span>
-                    {stats.passed} passed · {stats.failed} failed
-                  </span>
-                </div>
-
-                {/* MANUAL TEST CASES */}
-
-                <div className="st-manual-test-list">
-                  {category.tests.map((testName) => {
-                    const key = `${category.id}:${testName}`;
-                    const result = manualResults[key];
-
-                    return (
-                      <div
-                        className="st-manual-test-row"
-                        key={key}
-                      >
-                        <div className="st-manual-test-name">
-                          {result?.status === "passed" ? (
-                            <CheckCircle2
-                              size={16}
-                              className="st-green-icon"
-                            />
-                          ) : result?.status === "failed" ? (
-                            <XCircle
-                              size={16}
-                              className="st-red-icon"
-                            />
-                          ) : (
-                            <span className="st-empty-circle" />
-                          )}
-
-                          <span>{testName}</span>
-                        </div>
-
-                        <div className="st-manual-actions">
-                          <span
-                            className={`st-status ${getStatusClass(
-                              result?.status
-                            )}`}
-                          >
-                            {getStatusLabel(result?.status)}
-                          </span>
-
-                          <button
-                            type="button"
-                            className="st-mark-pass"
-                            onClick={() =>
-                              recordManualResult(
-                                category.id,
-                                testName,
-                                "passed"
-                              )
-                            }
-                            title="Record as passed after testing"
-                          >
-                            Pass
-                          </button>
-
-                          <button
-                            type="button"
-                            className="st-mark-fail"
-                            onClick={() =>
-                              recordManualResult(
-                                category.id,
-                                testName,
-                                "failed"
-                              )
-                            }
-                            title="Record as failed after testing"
-                          >
-                            Fail
-                          </button>
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-
-                {/* LOAD TEST WARNING */}
-
-                {category.id === "load" && (
-                  <div className="st-load-warning">
-                    <AlertCircle size={17} />
-
-                    <p>
-                      The current frontend does not execute a
-                      10,000+ attendee load test. Do not mark these
-                      checks as passed until a real load test has
-                      been executed.
-                    </p>
-                  </div>
-                )}
-
-              </article>
-            );
-          })}
-        </div>
-      </section>
-
-      {/* LOAD TEST AND SECURITY SUMMARY */}
-
-      <section className="st-bottom-grid">
-
-        {/* LOAD TEST */}
-
-        <article className="st-panel st-load-panel">
-          <div className="st-panel-heading">
-            <div>
-              <h2>
-                <Users size={20} />
-                Load Test Results
-              </h2>
-
-              <p>Large attendee dataset testing</p>
-            </div>
-          </div>
-
-          <div className="st-load-metrics">
-            <div>
-              <strong>Not run</strong>
-              <span>Simulated attendees</span>
-            </div>
-
-            <div>
-              <strong>—</strong>
-              <span>Peak response time</span>
-            </div>
-          </div>
-
-          <div className="st-load-status">
-            <AlertCircle size={17} />
-
-            <span>
-              10,000+ attendee performance testing is pending.
-            </span>
-          </div>
-        </article>
-
-        {/* SECURITY SUMMARY */}
-
-        <article className="st-panel st-security-panel">
-          <div className="st-panel-heading">
-            <div>
-              <h2>
-                <LockKeyhole size={20} />
-                Security Scan Summary
-              </h2>
-
-              <p>Manual security verification progress</p>
-            </div>
-          </div>
-
-          <div className="st-security-content">
-            <div className="st-security-ring">
-              <ShieldCheck size={35} />
-
-              <strong>
-                {securityStats.total > 0
-                  ? `${Math.round(
-                      (securityStats.completed / securityStats.total) *
-                      100
-                    )}%`
-                  : "—"}
-              </strong>
-
-              <span>Checks recorded</span>
-            </div>
-
-            <div className="st-security-details">
-              {securityCategory.tests.map((testName) => {
-                const result =
-                  manualResults[`security:${testName}`];
-
-                return (
-                  <div key={testName}>
-                    {result?.status === "passed" ? (
-                      <CheckCircle2
-                        size={16}
-                        className="st-green-icon"
-                      />
-                    ) : result?.status === "failed" ? (
-                      <XCircle
-                        size={16}
-                        className="st-red-icon"
-                      />
-                    ) : (
-                      <Clock3
-                        size={16}
-                        className="st-pending-icon"
-                      />
-                    )}
-
-                    <span>{testName}</span>
-
-                    <strong>
-                      {getStatusLabel(result?.status)}
-                    </strong>
-                  </div>
-                );
-              })}
-            </div>
-          </div>
-        </article>
-
-      </section>
-
-      {/* FINAL TESTING REPORT */}
-
-      <section className="st-panel st-report-panel">
-
-        <div className="st-panel-heading">
-          <div>
-            <h2>
-              <FileText size={20} />
-              Testing Summary
-            </h2>
-
-            <p>
-              Summary of diagnostic and manually recorded test cases.
-            </p>
-          </div>
-
-          <button
-            type="button"
-            className="st-primary-button"
-            onClick={downloadReport}
-          >
-            <Download size={16} />
-            Download Report
-          </button>
-        </div>
-
-        <div className="st-report-grid">
-          <div>
-            <span>Total Defined Manual Tests</span>
-            <strong>{totalDefinedTests}</strong>
-          </div>
-
-          <div>
-            <span>Manual Tests Recorded</span>
-            <strong>{manualSummary.total}</strong>
-          </div>
-
-          <div>
-            <span>Diagnostic Tests Recorded</span>
-            <strong>{diagnosticSummary.total}</strong>
-          </div>
-
-          <div>
-            <span>Total Passed</span>
-            <strong className="st-green-text">
-              {allRecordedTests.passed}
-            </strong>
-          </div>
-
-          <div>
-            <span>Total Failed</span>
-            <strong className="st-red-text">
-              {allRecordedTests.failed}
-            </strong>
-          </div>
-
-          <div>
-            <span>Success Rate</span>
-            <strong>
-              {overallSuccessRate === null
-                ? "—"
-                : `${overallSuccessRate}%`}
-            </strong>
-          </div>
-        </div>
-
-        <div className="st-report-note">
-          <AlertCircle size={17} />
-
-          <p>
-            Results recorded on this page are temporary and will
-            reset when the page is reloaded. They are not yet
-            stored in MongoDB. Download the report before leaving
-            the page to preserve the current results.
-          </p>
-        </div>
-
-        {lastRun && (
-          <div className="st-last-run">
-            Last full diagnostic execution: {lastRun}
-          </div>
         )}
-
       </section>
 
+      {suite?.limitations?.length > 0 && (
+        <section className="st-panel st-limitations-panel">
+          <div className="st-panel-heading">
+            <div>
+              <h2><AlertTriangle size={19} /> Checks Requiring Controlled Manual Testing</h2>
+              <p>These are intentionally not reported as automated passes.</p>
+            </div>
+          </div>
+          <ul>
+            {suite.limitations.map((item, index) => <li key={index}>{item}</li>)}
+          </ul>
+        </section>
+      )}
     </main>
   );
 }

@@ -88,15 +88,16 @@ export async function apiRequest(endpoint, options = {}) {
     headers.set("Authorization", `Bearer ${token}`);
   }
 
+  const { timeoutMs = 10000, ...fetchOptions } = options;
   const controller = new AbortController();
 
   const timeoutId = setTimeout(() => {
     controller.abort();
-  }, 10000);
+  }, timeoutMs);
 
   try {
     const response = await fetch(url, {
-      ...options,
+      ...fetchOptions,
       headers,
       signal: controller.signal,
     });
@@ -938,5 +939,15 @@ export function getTestingSummary() {
 export function getLoadReadiness() {
   return apiRequest("/testing/load-readiness", {
     method: "GET",
+  });
+}
+
+
+// POST /api/testing/run-suite
+// Runs the complete read-only Milestone 4 Day 5 automated suite.
+export function runTestingSuite() {
+  return apiRequest("/testing/run-suite", {
+    method: "POST",
+    timeoutMs: 30000,
   });
 }

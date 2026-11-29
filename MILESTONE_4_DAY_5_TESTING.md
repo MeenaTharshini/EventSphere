@@ -66,3 +66,27 @@
 - [ ] Loading states are visible
 - [ ] Empty states are understandable
 - [ ] Filters and buttons are usable
+
+## 9. Automated diagnostics in the System Testing page
+
+Use **Run Full Diagnostics** to execute the backend suite and current-page browser checks.
+
+The backend suite runs read-only checks for:
+- MongoDB connectivity and dashboard collection availability
+- Dashboard event/date metrics and report date filtering
+- Report source collections
+- Resource availability, utilization, conflict and recommendation calculations
+- Attendance forecasting for 3-month and 6-month windows
+- Authentication dependencies on protected analytics/admin routes and JWT configuration
+- Event record tolerance and cancelled/completed event classification
+- Repeated database response measurements
+- A 10,000-record synthetic attendee processing test in memory
+- Core API route registration
+
+The browser portion checks the viewport meta tag, loaded responsive breakpoints, accessible names for buttons on the System Testing page, and the main landmark.
+
+**Safety and accuracy notes**
+- The suite does not create, update, or delete application business records.
+- The 10,000-attendee test uses synthetic in-memory records. It is not a concurrent-user test and does not insert 10,000 records into MongoDB.
+- Real event creation/registration/QR check-in/vendor approval flows, CSV/PDF export file contents, and visual checks on physical desktop/tablet/mobile devices still require controlled end-to-end or manual verification. They are not marked as automated passes.
+- The testing endpoint requires an authenticated Admin or Organizer account.
