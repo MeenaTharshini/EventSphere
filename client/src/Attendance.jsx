@@ -39,7 +39,7 @@ import { Html5Qrcode } from "html5-qrcode";
 import "./Attendance.css";
 
 const API_BASE = (
-  import.meta.env.VITE_API_URL || "http://127.0.0.1:8000/api"
+  import.meta.env.VITE_API_URL || "https://event-sphere-i5hb.onrender.com/api"
 ).replace(/\/+$/, "");
 
 const PAGE_SIZE = 10;
