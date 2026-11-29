@@ -144,10 +144,10 @@ export async function apiRequest(endpoint, options = {}) {
     return data;
   } catch (error) {
     if (error.name === "AbortError") {
-      throw new Error(
-        "Request timed out after 10 seconds. Check the FastAPI server and MongoDB connection."
-      );
-    }
+  throw new Error(
+    `Request timed out after ${timeoutMs / 1000} seconds. Check the FastAPI server and backend connection.`
+  );
+}
 
     if (error instanceof TypeError) {
       throw new Error(
@@ -205,6 +205,7 @@ export async function loginAdmin(credentials) {
   const data = await apiRequest("/auth/admin/login", {
     method: "POST",
     body: JSON.stringify(credentials),
+    timeoutMs: 30000,
   });
 
   if (!data?.token || !data?.user) {
