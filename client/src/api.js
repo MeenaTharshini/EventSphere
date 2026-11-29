@@ -872,16 +872,71 @@ export const getAttendanceForecast = (months = 6) => {
 ========================================================= */
 
 // GET /api/testing/health
+// Checks whether the Testing API is available.
 export function getTestingHealth() {
-  return apiRequest("/testing/health");
+  return apiRequest("/testing/health", {
+    method: "GET",
+  });
 }
 
 // GET /api/testing/database
+// Checks MongoDB connectivity.
 export function runDatabaseTest() {
-  return apiRequest("/testing/database");
+  return apiRequest("/testing/database", {
+    method: "GET",
+  });
 }
 
 // GET /api/testing/performance
+// Runs one performance measurement.
 export function runPerformanceTest() {
-  return apiRequest("/testing/performance");
+  return apiRequest("/testing/performance", {
+    method: "GET",
+  });
+}
+
+// GET /api/testing/performance/batch?iterations=5
+// Runs multiple performance measurements.
+export function runBatchPerformanceTest(iterations = 5) {
+  const safeIterations = Math.min(
+    20,
+    Math.max(1, Number(iterations) || 5)
+  );
+
+  return apiRequest(
+    `/testing/performance/batch?iterations=${safeIterations}`,
+    {
+      method: "GET",
+    }
+  );
+}
+
+// GET /api/testing/history?limit=20
+// Retrieves previously saved testing results.
+export function getTestingHistory(limit = 20) {
+  const safeLimit = Math.min(
+    100,
+    Math.max(1, Number(limit) || 20)
+  );
+
+  return apiRequest(`/testing/history?limit=${safeLimit}`, {
+    method: "GET",
+  });
+}
+
+// GET /api/testing/summary
+// Retrieves the testing summary from the backend.
+export function getTestingSummary() {
+  return apiRequest("/testing/summary", {
+    method: "GET",
+  });
+}
+
+// GET /api/testing/load-readiness
+// Checks dataset readiness for future load testing.
+// This does NOT perform an actual load test.
+export function getLoadReadiness() {
+  return apiRequest("/testing/load-readiness", {
+    method: "GET",
+  });
 }

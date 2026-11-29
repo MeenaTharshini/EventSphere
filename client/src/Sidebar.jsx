@@ -22,7 +22,13 @@ const organizerNavigationItems = [
   label: "Resource Optimization",
   icon: "⟡",
   href: "#resource-optimization",
-},{ label: "Forecasting", icon: "⧖", href: "#forecasting" },
+},
+{
+  label: "System Testing",
+  icon: "✓",
+  href: "#system-testing",
+},
+{ label: "Forecasting", icon: "⧖", href: "#forecasting" },
   { label: "Scheduling", icon: "◷", href: "#scheduling" },
 ];
 

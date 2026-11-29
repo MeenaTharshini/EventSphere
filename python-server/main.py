@@ -68,7 +68,7 @@ async def lifespan(app: FastAPI):
         db = connect_mongodb()
 
         app.state.db = db
-
+        
         # Verify MongoDB connectivity.
         db.command("ping")
 
@@ -295,12 +295,34 @@ def root():
 # GET /api/health
 # =========================================================
 
-@app.get("/api/health", tags=["Health"])
-def health():
-    return {
-        "success": True,
-        "message": "EventSphere Python backend is running!",
-    }
+@app.get("/api/db-health", tags=["Health"])
+def database_health():
+    try:
+        db = app.state.db
+        db.command("ping")
+
+        return {
+            "success": True,
+            "message": "MongoDB Atlas is connected!",
+            "database": db.name,
+            "status": "connected",
+        }
+
+    except PyMongoError as exc:
+        return {
+            "success": False,
+            "message": "MongoDB connection check failed.",
+            "status": "disconnected",
+            "error": str(exc),
+        }
+
+    except Exception as exc:
+        return {
+            "success": False,
+            "message": "Database health check failed.",
+            "status": "error",
+            "error": str(exc),
+        }
 
 
 # =========================================================

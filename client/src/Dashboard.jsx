@@ -71,6 +71,7 @@ import Notifications from "./Notifications";
 import Reports from "./Reports";
 import ResourceOptimization from "./ResourceOptimization";
 import Forecasting from "./Forecasting";
+import SystemTesting from "./SystemTesting";
 
 import "./Dashboard.css";
 
@@ -2639,6 +2640,22 @@ export default function Dashboard({ user: userProp, onLogout }) {
   break;
     case "Forecasting":
   pageContent = <Forecasting />;
+  break;
+  case "System Testing":
+  pageContent = (isAdmin(user) || isOrganizer(user)) ? (
+    <SystemTesting />
+  ) : (
+    <section className="dashboard-panel">
+      <div className="dashboard-empty-state">
+        <AlertCircle size={26} />
+        <h3>Access restricted</h3>
+        <p>
+          System Testing is available to organizers
+          and administrators only.
+        </p>
+      </div>
+    </section>
+  );
   break;
     case "Scheduling":
       pageContent = <Scheduling user={user} />;
