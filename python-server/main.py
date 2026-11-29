@@ -1,4 +1,5 @@
 
+import os
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
@@ -68,7 +69,7 @@ async def lifespan(app: FastAPI):
         db = connect_mongodb()
 
         app.state.db = db
-        
+
         # Verify MongoDB connectivity.
         db.command("ping")
 
@@ -168,6 +169,10 @@ async def lifespan(app: FastAPI):
         # START EVENT REMINDER SCHEDULER
         # -------------------------------------------------
 
+        # IMPORTANT:
+        # Deploy with only one backend instance while this
+        # scheduler runs inside the FastAPI application.
+
         start_reminder_scheduler(db)
 
         scheduler_started = True
@@ -247,12 +252,23 @@ app = FastAPI(
 # CORS CONFIGURATION
 # =========================================================
 
+# Read allowed frontend origins from environment variables.
+#
+# Example:
+# ALLOWED_ORIGINS=http://localhost:5173,https://your-frontend.vercel.app
+
+allowed_origins = [
+    origin.strip().rstrip("/")
+    for origin in os.getenv(
+        "ALLOWED_ORIGINS",
+        "http://localhost:5173,http://127.0.0.1:5173",
+    ).split(",")
+    if origin.strip()
+]
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=[
-        "http://localhost:5173",
-        "http://127.0.0.1:5173",
-    ],
+    allow_origins=allowed_origins,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -276,6 +292,7 @@ app.include_router(notifications_router)
 app.include_router(resource_optimization_router)
 app.include_router(forecasting_router)
 app.include_router(testing_router)
+
 
 # =========================================================
 # ROOT ENDPOINT
