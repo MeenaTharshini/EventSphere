@@ -1,195 +1,285 @@
-
-import { useEffect, useState } from "react";
-import {
-  Activity,
-  CalendarDays,
-  Users,
-  TrendingUp,
-  AlertTriangle,
-  RefreshCw,
-  ChartColumn,
-} from "lucide-react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 import { getAttendanceForecast } from "./api";
+
 import "./Forecasting.css";
 
-const formatNumber = (value) =>
-  Number(value || 0).toLocaleString("en-IN");
+/* -------------------- Constants -------------------- */
 
-function Forecasting() {
+const PERIOD_OPTIONS = [
+  { value: 1, label: "Past 1 month" },
+  { value: 3, label: "Past 3 months" },
+  { value: 6, label: "Past 6 months" },
+  { value: 12, label: "Past 12 months" },
+];
+
+const PLANNING_BUFFER = 0.15;
+
+const STATUS_WARNING = "capacity may be insufficient";
+const STATUS_GOOD = "capacity sufficient";
+
+/* -------------------- Helpers -------------------- */
+
+function toNumber(value) {
+  const number = Number(value);
+  return Number.isFinite(number) ? number : 0;
+}
+
+function formatNumber(value) {
+  return toNumber(value).toLocaleString("en-IN");
+}
+
+function getErrorMessage(error, fallback) {
+  const message = error?.message;
+
+  return typeof message === "string" && message.trim()
+    ? message
+    : fallback;
+}
+
+function formatDate(value) {
+  if (!value) return "Date not set";
+
+  const dateString = String(value).slice(0, 10);
+
+  const date = /^\d{4}-\d{2}-\d{2}$/.test(dateString)
+    ? (() => {
+        const [year, month, day] = dateString.split("-").map(Number);
+        return new Date(year, month - 1, day);
+      })()
+    : new Date(value);
+
+  if (Number.isNaN(date.getTime())) return String(value);
+
+  return date.toLocaleDateString("en-IN", {
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+  });
+}
+
+function getVenueStatusType(status) {
+  const value = String(status || "").trim().toLowerCase();
+
+  if (value === STATUS_WARNING) return "warning";
+  if (value === STATUS_GOOD) return "good";
+
+  return "neutral";
+}
+
+function getPlanningEstimate(item) {
+  const planning = toNumber(item?.planning_attendance);
+
+  if (planning > 0) return planning;
+
+  return Math.ceil(
+    toNumber(item?.expected_attendance) * (1 + PLANNING_BUFFER)
+  );
+}
+
+function getEventKey(item, index) {
+  return item?.event_id ?? `${item?.event_name ?? "event"}-${index}`;
+}
+
+/* -------------------- Forecasting Component -------------------- */
+
+export default function Forecasting() {
   const [months, setMonths] = useState(6);
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
 
-  const loadForecast = async (period = months) => {
-    try {
-      setLoading(true);
-      setError("");
+  // Ignore responses from outdated requests.
+  const requestId = useRef(0);
 
+  const loadForecast = useCallback(async (period) => {
+    const currentRequest = ++requestId.current;
+
+    setLoading(true);
+    setError("");
+
+    try {
       const response = await getAttendanceForecast(period);
 
-      setData(response);
+      if (currentRequest !== requestId.current) return;
+
+      setData(response?.data ?? response ?? null);
     } catch (err) {
+      if (currentRequest !== requestId.current) return;
+
+      setData(null);
       setError(
-        err?.message || "Failed to load attendance forecast."
+        getErrorMessage(
+          err,
+          "Unable to load the attendance forecast. Check that the Python backend is running."
+        )
       );
     } finally {
-      setLoading(false);
+      if (currentRequest === requestId.current) {
+        setLoading(false);
+      }
     }
-  };
+  }, []);
 
   useEffect(() => {
     loadForecast(months);
-  }, [months]);
+  }, [months, loadForecast]);
 
-  const forecasts = data?.forecasts || [];
+  const forecasts = Array.isArray(data?.forecasts) ? data.forecasts : [];
+
+  const historicalEventCount = toNumber(data?.historical_event_count);
 
   const totalExpected = forecasts.reduce(
-    (sum, item) => sum + Number(item.expected_attendance || 0),
+    (sum, item) => sum + toNumber(item?.expected_attendance),
     0
   );
 
   const capacityWarnings = forecasts.filter(
-    (item) =>
-      item.venue_status === "Capacity may be insufficient"
+    (item) => getVenueStatusType(item?.venue_status) === "warning"
   ).length;
 
+  const hasHistory = historicalEventCount > 0;
+
+  const stats = [
+    {
+      label: "Historical Events",
+      value: formatNumber(data?.historical_event_count),
+    },
+    {
+      label: "Historical Attendance",
+      value: formatNumber(data?.historical_attendance),
+    },
+    {
+      label: "Average Attendance",
+      value: formatNumber(data?.average_attendance),
+    },
+    {
+      label: "Upcoming Expected Attendees",
+      value: formatNumber(totalExpected),
+    },
+  ];
+
+  /* -------------------- Render -------------------- */
+
   return (
-    <div className="forecasting-page">
-      <div className="forecasting-header">
+    <section className="forecasting-page">
+      <header className="forecasting-page-header">
         <div>
-          <h1>Attendance Forecasting</h1>
+          <p className="forecasting-eyebrow">ATTENDANCE INSIGHTS</p>
+          <h2>Attendance Forecasting</h2>
           <p>
-            Analyze historical attendance and estimate future
-            event requirements.
+            Analyze historical attendance and estimate future event
+            requirements.
           </p>
         </div>
 
         <div className="forecasting-actions">
           <select
             value={months}
-            onChange={(event) =>
-              setMonths(Number(event.target.value))
-            }
+            onChange={(event) => setMonths(Number(event.target.value))}
             aria-label="Historical period"
+            disabled={loading}
           >
-            <option value={1}>Past 1 month</option>
-            <option value={3}>Past 3 months</option>
-            <option value={6}>Past 6 months</option>
-            <option value={12}>Past 12 months</option>
+            {PERIOD_OPTIONS.map((option) => (
+              <option key={option.value} value={option.value}>
+                {option.label}
+              </option>
+            ))}
           </select>
 
           <button
             type="button"
-            className="forecast-refresh"
+            className="forecasting-secondary-button"
             onClick={() => loadForecast(months)}
             disabled={loading}
           >
-            <RefreshCw size={16} />
-            Refresh
+            {loading ? "Refreshing..." : "Refresh"}
           </button>
         </div>
-      </div>
+      </header>
 
       {error && (
-        <div className="forecast-error">
-          <AlertTriangle size={18} />
+        <div className="forecasting-alert forecasting-alert-error" role="alert">
           <span>{error}</span>
+
+          <button
+            type="button"
+            onClick={() => setError("")}
+            aria-label="Dismiss error"
+          >
+            ×
+          </button>
         </div>
       )}
 
       {loading ? (
-        <div className="forecast-loading">
-          <RefreshCw size={22} className="forecast-spinner" />
+        <div className="forecasting-empty" role="status">
+          <span className="forecasting-spinner" aria-hidden="true" />
           <p>Loading forecasting data...</p>
+        </div>
+      ) : !data ? (
+        <div className="forecasting-empty">
+          <h3>No forecast available</h3>
+          <p>
+            The forecast could not be loaded. Try refreshing the page.
+          </p>
+          <button
+            type="button"
+            className="forecasting-primary-button"
+            onClick={() => loadForecast(months)}
+          >
+            Try again
+          </button>
         </div>
       ) : (
         <>
-          <div className="forecast-stats">
-            <div className="forecast-stat-card">
-              <div className="forecast-stat-icon">
-                <CalendarDays size={21} />
-              </div>
-              <div>
-                <span>Historical Events</span>
-                <h2>
-                  {formatNumber(data?.historical_event_count)}
-                </h2>
-              </div>
-            </div>
+          {/* -------------------- Stats -------------------- */}
 
-            <div className="forecast-stat-card">
-              <div className="forecast-stat-icon">
-                <Users size={21} />
-              </div>
-              <div>
-                <span>Historical Attendance</span>
-                <h2>
-                  {formatNumber(data?.historical_attendance)}
-                </h2>
-              </div>
-            </div>
-
-            <div className="forecast-stat-card">
-              <div className="forecast-stat-icon">
-                <TrendingUp size={21} />
-              </div>
-              <div>
-                <span>Average Attendance</span>
-                <h2>
-                  {formatNumber(data?.average_attendance)}
-                </h2>
-              </div>
-            </div>
-
-            <div className="forecast-stat-card">
-              <div className="forecast-stat-icon">
-                <Activity size={21} />
-              </div>
-              <div>
-                <span>Upcoming Expected Attendees</span>
-                <h2>{formatNumber(totalExpected)}</h2>
-              </div>
-            </div>
+          <div className="forecasting-stats">
+            {stats.map((stat) => (
+              <article className="forecasting-stat-card" key={stat.label}>
+                <span>{stat.label}</span>
+                <strong>{stat.value}</strong>
+              </article>
+            ))}
           </div>
 
-          <div className="forecast-section">
-            <div className="forecast-section-heading">
+          {/* -------------------- Forecast Table -------------------- */}
+
+          <section className="forecasting-section">
+            <div className="forecasting-section-heading">
               <div>
-                <h2>Upcoming Event Forecasts</h2>
+                <h3>Upcoming Event Forecasts</h3>
                 <p>
-                  Estimates based on historical attendance
-                  for similar event categories.
+                  Estimates based on historical attendance for similar
+                  event categories.
                 </p>
               </div>
 
-              <span className="forecast-count">
-                {forecasts.length} events
+              <span className="forecasting-count">
+                {forecasts.length} {forecasts.length === 1 ? "event" : "events"}
               </span>
             </div>
 
-            {data?.historical_event_count === 0 ? (
-              <div className="forecast-empty">
-                <ChartColumn size={32} />
+            {!hasHistory ? (
+              <div className="forecasting-empty forecasting-empty-inner">
                 <h3>Not enough historical data</h3>
                 <p>
-                  Complete past events and maintain their
-                  attendee counts to generate forecasts.
+                  Complete past events and maintain their attendee counts
+                  to generate forecasts.
                 </p>
               </div>
             ) : forecasts.length === 0 ? (
-              <div className="forecast-empty">
-                <CalendarDays size={32} />
+              <div className="forecasting-empty forecasting-empty-inner">
                 <h3>No upcoming events</h3>
                 <p>
-                  Upcoming events will appear here when
-                  they are available.
+                  Upcoming events will appear here when they are
+                  available.
                 </p>
               </div>
             ) : (
-              <div className="forecast-table-wrapper">
-                <table className="forecast-table">
+              <div className="forecasting-table-wrapper">
+                <table className="forecasting-table">
                   <thead>
                     <tr>
                       <th>Event</th>
@@ -203,93 +293,93 @@ function Forecasting() {
                   </thead>
 
                   <tbody>
-                    {forecasts.map((item) => (
-                      <tr key={item.event_id}>
-                        <td>
-                          <strong>{item.event_name}</strong>
-                          <small>{item.event_type}</small>
-                        </td>
+                    {forecasts.map((item, index) => {
+                      const statusType = getVenueStatusType(
+                        item?.venue_status
+                      );
+                      const venueCapacity = toNumber(item?.venue_capacity);
 
-                        <td>{item.event_date}</td>
+                      return (
+                        <tr key={getEventKey(item, index)}>
+                          <td>
+                            <strong>
+                              {item?.event_name || "Untitled event"}
+                            </strong>
+                            <small>{item?.event_type || "Event"}</small>
+                          </td>
 
-                        <td>
-                          {formatNumber(item.current_registered)}
-                        </td>
+                          <td>{formatDate(item?.event_date)}</td>
 
-                        <td>
-                          <strong>
-                            {formatNumber(item.expected_attendance)}
-                          </strong>
-                        </td>
+                          <td>{formatNumber(item?.current_registered)}</td>
 
-                        <td>
-                          {formatNumber(item.planning_attendance)}
-                        </td>
+                          <td>
+                            <strong>
+                              {formatNumber(item?.expected_attendance)}
+                            </strong>
+                          </td>
 
-                        <td>{item.venue_name}</td>
+                          <td>{formatNumber(getPlanningEstimate(item))}</td>
 
-                        <td>
-                          <span
-                            className={
-                              item.venue_status ===
-                              "Capacity may be insufficient"
-                                ? "forecast-status warning"
-                                : item.venue_status ===
-                                  "Capacity sufficient"
-                                ? "forecast-status good"
-                                : "forecast-status neutral"
-                            }
-                          >
-                            {item.venue_status}
-                          </span>
+                          <td>{item?.venue_name || "Venue not set"}</td>
 
-                          {item.venue_capacity > 0 && (
-                            <small>
-                              Capacity:{" "}
-                              {formatNumber(item.venue_capacity)}
-                            </small>
-                          )}
-                        </td>
-                      </tr>
-                    ))}
+                          <td>
+                            <span
+                              className={`forecasting-status status-${statusType}`}
+                            >
+                              {item?.venue_status || "Unknown"}
+                            </span>
+
+                            {venueCapacity > 0 && (
+                              <small>
+                                Capacity: {formatNumber(venueCapacity)}
+                              </small>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>
             )}
-          </div>
+          </section>
+
+          {/* -------------------- Capacity Warning -------------------- */}
 
           {capacityWarnings > 0 && (
-            <div className="forecast-warning">
-              <AlertTriangle size={20} />
+            <div className="forecasting-warning" role="status">
+              <span className="forecasting-warning-icon" aria-hidden="true">
+                !
+              </span>
+
               <div>
                 <strong>
-                  {capacityWarnings} event
-                  {capacityWarnings > 1 ? "s" : ""} may need
-                  a larger venue
+                  {capacityWarnings}{" "}
+                  {capacityWarnings === 1 ? "event" : "events"} may need a
+                  larger venue
                 </strong>
                 <p>
-                  Review the planning estimate and venue
-                  capacity before confirming the event.
+                  Review the planning estimate and venue capacity before
+                  confirming the event.
                 </p>
               </div>
             </div>
           )}
 
-          <div className="forecast-method">
+          {/* -------------------- Method -------------------- */}
+
+          <div className="forecasting-method">
             <strong>Forecast method</strong>
             <p>
-              {data?.forecast_method ||
-                "Historical attendance average"}
+              {data?.forecast_method || "Historical attendance average"}
             </p>
             <p>
-              Planning estimates include a 15% buffer to
-              help prepare venue and resource capacity.
+              Planning estimates include a {PLANNING_BUFFER * 100}% buffer
+              to help prepare venue and resource capacity.
             </p>
           </div>
         </>
       )}
-    </div>
+    </section>
   );
 }
-
-export default Forecasting;
