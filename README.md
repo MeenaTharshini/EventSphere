@@ -1,8 +1,8 @@
-# 🌐 EventSphere – Smart Event Management & Forecasting Platform
+# 🌐 EventSphere – Smart Event Planning Platform with Resource Coordination System
 
 **Plan Smarter. Manage Better. Predict the Future.**
 
-EventSphere is a full-stack web application designed to simplify event management through a modern web interface and a dedicated Python backend. It combines event management capabilities with forecasting services to help users make more informed, data-driven decisions.
+EventSphere is a python full-stack web application designed to simplify event management through a modern web interface and a dedicated Python backend. It combines event management capabilities with forecasting services to help users make more informed, data-driven decisions.
 
 Built with a JavaScript-based frontend and a Python REST API, EventSphere demonstrates the integration of modern web technologies with backend intelligence in a unified application.
 
@@ -58,85 +58,6 @@ EventSphere/
 - **LICENSE** – Defines the project's usage and distribution permissions.
 - **MILESTONE_4_DAY_5_TESTING.md** – Documents testing and validation activities.
 - **.gitignore** – Specifies files and directories excluded from version control.
-
----
-
-## 🚀 Getting Started
-
-Follow these instructions to set up EventSphere on your local machine.
-
-### Prerequisites
-
-Make sure you have installed:
-
-- [Node.js](https://nodejs.org/)
-- [Python 3](https://www.python.org/)
-- [Git](https://git-scm.com/)
-
-### 1. Clone the Repository
-
-```bash
-git clone <YOUR_GITHUB_REPOSITORY_URL>
-```
-
-### 2. Navigate to the Project
-
-```bash
-cd EventSphere
-```
-
-### 3. Set Up the Frontend
-
-```bash
-cd client
-npm install
-```
-
-Run the frontend using the appropriate script defined in `package.json`:
-
-```bash
-npm run dev
-```
-
-### 4. Set Up the Python Backend
-
-Open another terminal:
-
-```bash
-cd EventSphere/python-server
-```
-
-Create a virtual environment:
-
-```bash
-python -m venv venv
-```
-
-Activate it:
-
-**Windows:**
-```bash
-venv\Scripts\activate
-```
-
-**macOS / Linux:**
-```bash
-source venv/bin/activate
-```
-
-Install the dependencies (if a `requirements.txt` file is available):
-
-```bash
-pip install -r requirements.txt
-```
-
-Start the backend using the appropriate Python entry-point file.
-
-```bash
-python app.py
-```
-
-*Note: Replace `app.py` with the actual backend entry-point filename if different.*
 
 ---
 
@@ -217,8 +138,8 @@ This project is licensed under the **MIT License**. See the [LICENSE](LICENSE) f
 
 ## 👩‍💻 Project Information
 
-**Project Name:** EventSphere  
-**Category:** Full-Stack Web Application  
+**Project Name:** EventSphere  -  Smart Event Planning Platform with Resource Coordination System
+**Category:** Python Full-Stack Web Application  
 **Frontend:** JavaScript, HTML, CSS  
 **Backend:** Python REST API  
 **Deployment:** Vercel  
