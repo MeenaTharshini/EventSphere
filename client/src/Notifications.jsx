@@ -1,63 +1,35 @@
-
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import {
-  Bell,
-  CalendarDays,
-  Check,
-  CheckCheck,
-  CircleAlert,
-  Clock3,
-  Mail,
-  RefreshCw,
-  Trash2,
-  X,
-  Inbox,
-  ShieldCheck,
-} from "lucide-react";
 
 import * as api from "./api";
 import "./Notifications.css";
 
-const {
-  getNotifications,
-  getUnreadNotificationCount,
-  markNotificationRead,
-  markAllNotificationsRead,
-  deleteNotification,
-  getEvents,
-} = api;
+/* -------------------- Constants -------------------- */
 
 const POLLING_INTERVAL = 10000;
 const RECENT_PREVIEW_COUNT = 5;
 const APPROVAL_PREVIEW_COUNT = 5;
 
-// ---------------------------------------------------------
-// RESPONSE HELPERS
-// ---------------------------------------------------------
+/* -------------------- General Helpers -------------------- */
 
 function getArray(response, keys = []) {
   if (Array.isArray(response)) return response;
-
-  if (Array.isArray(response?.data)) {
-    return response.data;
-  }
+  if (Array.isArray(response?.data)) return response.data;
 
   for (const key of keys) {
-    if (Array.isArray(response?.[key])) {
-      return response[key];
-    }
-
-    if (Array.isArray(response?.data?.[key])) {
-      return response.data[key];
-    }
+    if (Array.isArray(response?.[key])) return response[key];
+    if (Array.isArray(response?.data?.[key])) return response.data[key];
   }
 
   return [];
 }
 
-function getId(item) {
-  const id = item?.id ?? item?._id ?? item?.event_id;
+function getEventId(event) {
+  const id = event?.id ?? event?._id ?? event?.event_id;
   return id == null ? "" : String(id);
+}
+
+function getEventName(event) {
+  return event?.name ?? event?.title ?? event?.event_name ?? "Untitled event";
 }
 
 function getNotificationId(item) {
@@ -98,154 +70,6 @@ function formatTime(date) {
   });
 }
 
-function getEventName(event) {
-  return (
-    event?.name ??
-    event?.title ??
-    event?.event_name ??
-    "Untitled event"
-  );
-}
-
-// ---------------------------------------------------------
-// NOTIFICATION CLASSIFICATION
-// ---------------------------------------------------------
-
-function getNotificationText(notification) {
-  return `${notification?.title ?? ""} ${
-    notification?.message ?? ""
-  }`.toLowerCase();
-}
-
-function getCategory(notification) {
-  const category = String(
-    notification?.category ?? notification?.type ?? ""
-  ).toLowerCase();
-
-  const content = getNotificationText(notification);
-
-  if (
-    category.includes("approval") ||
-    content.includes("approval")
-  ) {
-    return "Approval";
-  }
-
-  if (
-    category.includes("event") ||
-    category.includes("reminder") ||
-    content.includes("reminder")
-  ) {
-    return "Event";
-  }
-
-  if (
-    category.includes("registration") ||
-    content.includes("registration") ||
-    content.includes("registered")
-  ) {
-    return "Registration";
-  }
-
-  if (
-    category.includes("ticket") ||
-    content.includes("ticket")
-  ) {
-    return "Ticket";
-  }
-
-  if (
-    category.includes("budget") ||
-    content.includes("expense")
-  ) {
-    return "Budget";
-  }
-
-  return "General";
-}
-
-function getTone(notification) {
-  const type = String(
-    notification?.notification_type ?? notification?.type ?? ""
-  ).toLowerCase();
-
-  const content = getNotificationText(notification);
-
-  if (
-    type.includes("error") ||
-    type.includes("danger") ||
-    content.includes("rejected") ||
-    content.includes("failed")
-  ) {
-    return "danger";
-  }
-
-  if (
-    type.includes("warning") ||
-    content.includes("cancelled") ||
-    content.includes("canceled")
-  ) {
-    return "warning";
-  }
-
-  if (
-    type.includes("success") ||
-    content.includes("successfully") ||
-    content.includes("approved")
-  ) {
-    return "success";
-  }
-
-  return "info";
-}
-
-// ---------------------------------------------------------
-// APPROVAL NOTIFICATION HELPERS
-// ---------------------------------------------------------
-
-function getApprovalRow(notification) {
-  const content = getNotificationText(notification);
-
-  const raw = `${notification?.title ?? ""} ${
-    notification?.message ?? ""
-  }`;
-
-  // Extract an item name enclosed in quotation marks.
-  const quoted = raw.match(/['"“‘]([^'"”’]+)['"”’]/);
-
-  const item =
-    notification?.item ??
-    notification?.expense_name ??
-    notification?.metadata?.item ??
-    (quoted ? quoted[1] : notification?.title || "Approval request");
-
-  const amount =
-    notification?.amount ??
-    notification?.expense_amount ??
-    notification?.metadata?.amount ??
-    notification?.data?.amount;
-
-  let status = "Pending";
-
-  if (content.includes("rejected")) {
-    status = "Rejected";
-  } else if (content.includes("approved")) {
-    status = "Approved";
-  }
-
-  return {
-    id: getNotificationId(notification),
-    item,
-    amount,
-    status,
-    date: getNotificationDate(notification),
-  };
-}
-
-// ---------------------------------------------------------
-// FORMATTING
-// ---------------------------------------------------------
-
 function formatMoney(value) {
   if (value == null || value === "") return "—";
 
@@ -260,104 +84,199 @@ function formatMoney(value) {
   }).format(amount);
 }
 
-function getNotificationList(response) {
-  return getArray(response, ["notifications", "items"]);
+/* -------------------- Classification -------------------- */
+
+function getRawText(notification) {
+  return `${notification?.title ?? ""} ${notification?.message ?? ""}`;
 }
 
-// ---------------------------------------------------------
-// MAIN NOTIFICATIONS PAGE
-// ---------------------------------------------------------
+function getCategory(notification) {
+  const type = [
+    notification?.category,
+    notification?.type,
+    notification?.notification_type,
+  ]
+    .filter(Boolean)
+    .join(" ")
+    .toLowerCase();
+
+  const content = getRawText(notification).toLowerCase();
+
+  const isExpense = /budget|expense/.test(`${type} ${content}`);
+  const isDecision = /\b(approved|rejected)\b/.test(content);
+
+  if (
+    type.includes("approval") ||
+    content.includes("approval") ||
+    (isExpense && isDecision)
+  ) {
+    return "Approval";
+  }
+
+  if (type.includes("registration") || /registration|registered/.test(content)) {
+    return "Registration";
+  }
+
+  if (type.includes("ticket") || content.includes("ticket")) {
+    return "Ticket";
+  }
+
+  if (isExpense) return "Budget";
+
+  if (/event|reminder/.test(type) || content.includes("reminder")) {
+    return "Event";
+  }
+
+  return "General";
+}
+
+function getTone(notification) {
+  const type = String(
+    notification?.notification_type ?? notification?.type ?? ""
+  ).toLowerCase();
+
+  const content = getRawText(notification).toLowerCase();
+
+  if (/error|danger/.test(type) || /rejected|failed/.test(content)) {
+    return "danger";
+  }
+
+  if (type.includes("warning") || /cancelled|canceled/.test(content)) {
+    return "warning";
+  }
+
+  if (type.includes("success") || /successfully|\bapproved\b/.test(content)) {
+    return "success";
+  }
+
+  return "info";
+}
+
+/* -------------------- Approval Helpers -------------------- */
+
+function getQuotedText(text) {
+  // Matching quote pairs only, so apostrophes (e.g. "isn't") are ignored.
+  const match = text.match(
+    /"([^"]+)"|“([^”]+)”|‘([^’]+)’|(?:^|\s)'([^']+)'(?=$|[\s.,:;!?])/
+  );
+
+  return match ? match.slice(1).find(Boolean) : "";
+}
+
+function getAmountFromText(text) {
+  const match = text.match(/(?:₹|\bRs\.?|\bINR)\s*(\d[\d,]*(?:\.\d+)?)/i);
+
+  return match ? match[1].replace(/,/g, "") : null;
+}
+
+function getApprovalRow(notification) {
+  const raw = getRawText(notification);
+  const content = raw.toLowerCase();
+
+  let status = "Pending";
+
+  if (/\brejected\b/.test(content)) {
+    status = "Rejected";
+  } else if (/\bapproved\b/.test(content)) {
+    status = "Approved";
+  }
+
+  return {
+    id: getNotificationId(notification),
+    item:
+      notification?.item ??
+      notification?.expense_name ??
+      notification?.metadata?.item ??
+      (getQuotedText(raw) || notification?.title || "Approval request"),
+    amount:
+      notification?.amount ??
+      notification?.expense_amount ??
+      notification?.metadata?.amount ??
+      notification?.data?.amount ??
+      getAmountFromText(raw),
+    status,
+    date: getNotificationDate(notification),
+  };
+}
+
+/* -------------------- Notifications Component -------------------- */
 
 export default function Notifications() {
   const [notifications, setNotifications] = useState([]);
   const [unreadCount, setUnreadCount] = useState(0);
-
   const [events, setEvents] = useState([]);
+
+  const [search, setSearch] = useState("");
   const [selectedEventId, setSelectedEventId] = useState("all");
+  const [readFilter, setReadFilter] = useState("all");
 
   const [showAllRecent, setShowAllRecent] = useState(false);
   const [showAllApprovals, setShowAllApprovals] = useState(false);
 
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
-
   const [processingId, setProcessingId] = useState("");
   const [markingAll, setMarkingAll] = useState(false);
 
-  const [error, setError] = useState("");
-  const [successMessage, setSuccessMessage] = useState("");
+  // Kept separate so background polling does not erase action errors.
+  const [loadError, setLoadError] = useState("");
+  const [actionError, setActionError] = useState("");
+  const [success, setSuccess] = useState("");
 
   const mountedRef = useRef(false);
   const requestInProgress = useRef(false);
+  const dataVersion = useRef(0);
 
-  // -------------------------------------------------------
-  // LOAD NOTIFICATIONS
-  // -------------------------------------------------------
+  const error = actionError || loadError;
+
+  /* -------------------- Load Data -------------------- */
 
   const loadData = useCallback(async (showRefreshing = false) => {
+    if (showRefreshing) setRefreshing(true);
     if (requestInProgress.current) return;
 
     requestInProgress.current = true;
-
-    if (showRefreshing && mountedRef.current) {
-      setRefreshing(true);
-    }
+    const version = dataVersion.current;
 
     try {
-      const [
-        notificationResponse,
-        countResponse,
-        eventsResponse,
-      ] = await Promise.all([
-        getNotifications({ limit: 100, skip: 0 }),
-        getUnreadNotificationCount(),
-        typeof getEvents === "function"
-          ? getEvents().catch(() => [])
-          : Promise.resolve([]),
-      ]);
+      const [notificationResponse, countResponse, eventsResponse] =
+        await Promise.all([
+          api.getNotifications({ limit: 100, skip: 0 }),
+          api.getUnreadNotificationCount(),
+          typeof api.getEvents === "function"
+            ? api.getEvents().catch(() => null)
+            : Promise.resolve(null),
+        ]);
 
-      if (!mountedRef.current) return;
+      // Discard stale results if a notification changed during the request.
+      if (!mountedRef.current || version !== dataVersion.current) return;
 
-      const items = getNotificationList(notificationResponse);
+      const items = getArray(notificationResponse, ["notifications", "items"]);
 
-      const unreadFromResponse =
+      const sortedItems = [...items].sort(
+        (a, b) =>
+          (getNotificationDate(b)?.getTime() ?? 0) -
+          (getNotificationDate(a)?.getTime() ?? 0)
+      );
+
+      const unread =
         countResponse?.unread_count ??
         countResponse?.data?.unread_count ??
-        countResponse?.count;
-
-      const unreadFromItems = items.filter(
-        (item) => !item?.is_read
-      ).length;
-
-      const sortedItems = [...items].sort((a, b) => {
-        const dateA =
-          getNotificationDate(a)?.getTime() ?? 0;
-
-        const dateB =
-          getNotificationDate(b)?.getTime() ?? 0;
-
-        return dateB - dateA;
-      });
+        countResponse?.count ??
+        items.filter((item) => !item?.is_read).length;
 
       setNotifications(sortedItems);
+      setUnreadCount(Math.max(0, Number(unread) || 0));
 
-      setUnreadCount(
-        Math.max(
-          0,
-          Number(unreadFromResponse ?? unreadFromItems) || 0
-        )
-      );
+      // Keep the previous event list if only the events request failed.
+      if (eventsResponse) {
+        setEvents(getArray(eventsResponse, ["events", "items"]));
+      }
 
-      setEvents(
-        getArray(eventsResponse, ["events", "items"])
-      );
-
-      setError("");
+      setLoadError("");
     } catch (err) {
       if (mountedRef.current) {
-        setError(
-          err?.message || "Unable to load notifications."
-        );
+        setLoadError(err?.message || "Unable to load notifications.");
       }
     } finally {
       requestInProgress.current = false;
@@ -369,722 +288,472 @@ export default function Notifications() {
     }
   }, []);
 
-  // -------------------------------------------------------
-  // INITIAL LOAD + AUTOMATIC POLLING
-  // -------------------------------------------------------
-
   useEffect(() => {
     mountedRef.current = true;
-
     loadData();
 
-    const intervalId = window.setInterval(() => {
-      if (!document.hidden) {
-        loadData();
-      }
-    }, POLLING_INTERVAL);
-
-    const handleVisibility = () => {
-      if (!document.hidden) {
-        loadData();
-      }
+    const refreshIfVisible = () => {
+      if (!document.hidden) loadData();
     };
 
-    window.addEventListener("focus", handleVisibility);
+    const intervalId = window.setInterval(refreshIfVisible, POLLING_INTERVAL);
 
-    document.addEventListener(
-      "visibilitychange",
-      handleVisibility
-    );
+    window.addEventListener("focus", refreshIfVisible);
+    document.addEventListener("visibilitychange", refreshIfVisible);
 
     return () => {
       mountedRef.current = false;
-
       window.clearInterval(intervalId);
-
-      window.removeEventListener(
-        "focus",
-        handleVisibility
-      );
-
-      document.removeEventListener(
-        "visibilitychange",
-        handleVisibility
-      );
+      window.removeEventListener("focus", refreshIfVisible);
+      document.removeEventListener("visibilitychange", refreshIfVisible);
     };
   }, [loadData]);
 
-  // -------------------------------------------------------
-  // EVENT FILTERING
-  // -------------------------------------------------------
+  /* -------------------- Search and Filter -------------------- */
 
-  const scopedNotifications = useMemo(() => {
-    if (selectedEventId === "all") {
-      return notifications;
-    }
+  const eventNotifications = useMemo(() => {
+    if (selectedEventId === "all") return notifications;
+
+    const knownEventIds = new Set(events.map(getEventId));
 
     return notifications.filter((notification) => {
-      const relatedId =
+      let eventId =
         notification?.event_id ??
-        notification?.related_id ??
         notification?.metadata?.event_id ??
         notification?.data?.event_id;
 
-      // Keep general notifications visible when an event
-      // filter is selected.
-      if (relatedId == null) return true;
+      // related_id may point to an expense, ticket, etc.
+      if (
+        eventId == null &&
+        knownEventIds.has(String(notification?.related_id))
+      ) {
+        eventId = notification.related_id;
+      }
 
-      return String(relatedId) === selectedEventId;
+      // General notifications stay visible.
+      return eventId == null || String(eventId) === selectedEventId;
     });
-  }, [notifications, selectedEventId]);
+  }, [notifications, events, selectedEventId]);
 
-  // -------------------------------------------------------
-  // APPROVAL NOTIFICATIONS
-  // -------------------------------------------------------
+  const filteredNotifications = useMemo(() => {
+    const query = search.trim().toLowerCase();
+
+    return eventNotifications.filter((notification) => {
+      const matchesSearch =
+        !query || getRawText(notification).toLowerCase().includes(query);
+
+      const matchesRead =
+        readFilter === "all" ||
+        (readFilter === "read") === Boolean(notification?.is_read);
+
+      return matchesSearch && matchesRead;
+    });
+  }, [eventNotifications, search, readFilter]);
 
   const approvalRows = useMemo(
     () =>
-      scopedNotifications
-        .filter(
-          (item) => getCategory(item) === "Approval"
-        )
+      filteredNotifications
+        .filter((item) => getCategory(item) === "Approval")
         .map(getApprovalRow),
-    [scopedNotifications]
+    [filteredNotifications]
   );
 
-  const visibleApprovalRows = showAllApprovals
+  const stats = useMemo(
+    () => ({
+      total: eventNotifications.length,
+      unread: eventNotifications.filter((item) => !item?.is_read).length,
+      approvals: eventNotifications.filter(
+        (item) => getCategory(item) === "Approval"
+      ).length,
+      reminders: eventNotifications.filter(
+        (item) => getCategory(item) === "Event"
+      ).length,
+    }),
+    [eventNotifications]
+  );
+
+  const visibleApprovals = showAllApprovals
     ? approvalRows
     : approvalRows.slice(0, APPROVAL_PREVIEW_COUNT);
 
-  // -------------------------------------------------------
-  // RECENT NOTIFICATIONS
-  // -------------------------------------------------------
-
   const visibleRecent = showAllRecent
-    ? scopedNotifications
-    : scopedNotifications.slice(0, RECENT_PREVIEW_COUNT);
+    ? filteredNotifications
+    : filteredNotifications.slice(0, RECENT_PREVIEW_COUNT);
 
-  // -------------------------------------------------------
-  // SUMMARY STATISTICS
-  // -------------------------------------------------------
+  /* -------------------- Actions -------------------- */
 
-  const stats = useMemo(() => {
-    const eventReminders = scopedNotifications.filter(
-      (item) => getCategory(item) === "Event"
-    ).length;
-
-    const approvalAlerts = scopedNotifications.filter(
-      (item) => getCategory(item) === "Approval"
-    ).length;
-
-    return {
-      total: scopedNotifications.length,
-
-      unread: scopedNotifications.filter(
-        (item) => !item?.is_read
-      ).length,
-
-      eventReminders,
-      approvalAlerts,
-    };
-  }, [scopedNotifications]);
-
-  // -------------------------------------------------------
-  // MARK SINGLE NOTIFICATION AS READ
-  // -------------------------------------------------------
+  function beginAction() {
+    dataVersion.current += 1;
+    setActionError("");
+    setSuccess("");
+  }
 
   async function handleMarkRead(notification) {
     const id = getNotificationId(notification);
 
-    if (!id || notification?.is_read || processingId) {
-      return;
-    }
+    if (!id || notification?.is_read || processingId || markingAll) return;
 
+    beginAction();
     setProcessingId(id);
-    setError("");
-    setSuccessMessage("");
 
     try {
-      await markNotificationRead(id);
+      await api.markNotificationRead(id);
+      dataVersion.current += 1;
 
       if (!mountedRef.current) return;
 
       setNotifications((previous) =>
         previous.map((item) =>
-          getNotificationId(item) === id
-            ? { ...item, is_read: true }
-            : item
+          getNotificationId(item) === id ? { ...item, is_read: true } : item
         )
       );
-
-      setUnreadCount((previous) =>
-        Math.max(0, previous - 1)
-      );
+      setUnreadCount((previous) => Math.max(0, previous - 1));
     } catch (err) {
-      setError(
-        err?.message ||
-          "Unable to mark notification as read."
-      );
-    } finally {
       if (mountedRef.current) {
-        setProcessingId("");
+        setActionError(err?.message || "Unable to mark notification as read.");
       }
+    } finally {
+      if (mountedRef.current) setProcessingId("");
     }
   }
 
-  // -------------------------------------------------------
-  // MARK ALL NOTIFICATIONS AS READ
-  // -------------------------------------------------------
-
   async function handleMarkAllRead() {
-    if (unreadCount === 0 || markingAll) return;
+    if (unreadCount === 0 || markingAll || processingId) return;
 
+    beginAction();
     setMarkingAll(true);
-    setError("");
-    setSuccessMessage("");
 
     try {
-      await markAllNotificationsRead();
+      await api.markAllNotificationsRead();
+      dataVersion.current += 1;
 
       if (!mountedRef.current) return;
 
       setNotifications((previous) =>
-        previous.map((item) => ({
-          ...item,
-          is_read: true,
-        }))
+        previous.map((item) => ({ ...item, is_read: true }))
       );
-
       setUnreadCount(0);
-
-      setSuccessMessage(
-        "All notifications marked as read."
-      );
+      setSuccess("All notifications marked as read.");
     } catch (err) {
-      setError(
-        err?.message ||
-          "Unable to mark all notifications as read."
-      );
-    } finally {
       if (mountedRef.current) {
-        setMarkingAll(false);
+        setActionError(
+          err?.message || "Unable to mark all notifications as read."
+        );
       }
+    } finally {
+      if (mountedRef.current) setMarkingAll(false);
     }
   }
-
-  // -------------------------------------------------------
-  // DELETE NOTIFICATION
-  // -------------------------------------------------------
 
   async function handleDelete(notification) {
     const id = getNotificationId(notification);
 
-    if (!id || processingId) return;
+    if (!id || processingId || markingAll) return;
 
-    const confirmed = window.confirm(
-      "Delete this notification? This cannot be undone."
-    );
+    if (!window.confirm("Delete this notification? This cannot be undone.")) {
+      return;
+    }
 
-    if (!confirmed) return;
-
+    beginAction();
     setProcessingId(id);
-    setError("");
-    setSuccessMessage("");
 
     try {
-      await deleteNotification(id);
+      await api.deleteNotification(id);
+      dataVersion.current += 1;
 
       if (!mountedRef.current) return;
 
       setNotifications((previous) =>
-        previous.filter(
-          (item) => getNotificationId(item) !== id
-        )
+        previous.filter((item) => getNotificationId(item) !== id)
       );
 
       if (!notification?.is_read) {
-        setUnreadCount((previous) =>
-          Math.max(0, previous - 1)
-        );
+        setUnreadCount((previous) => Math.max(0, previous - 1));
       }
 
-      setSuccessMessage(
-        "Notification deleted successfully."
-      );
+      setSuccess("Notification deleted successfully.");
     } catch (err) {
-      setError(
-        err?.message ||
-          "Unable to delete notification."
-      );
-    } finally {
       if (mountedRef.current) {
-        setProcessingId("");
+        setActionError(err?.message || "Unable to delete notification.");
       }
+    } finally {
+      if (mountedRef.current) setProcessingId("");
     }
   }
 
-  // -------------------------------------------------------
-  // NOTIFICATION TONE ICON
-  // -------------------------------------------------------
+  /* -------------------- Render -------------------- */
 
-  function renderToneIcon(tone) {
-    if (tone === "success") {
-      return <Check size={17} />;
-    }
-
-    if (tone === "danger") {
-      return <CircleAlert size={17} />;
-    }
-
-    if (tone === "warning") {
-      return <Clock3 size={17} />;
-    }
-
-    return <Bell size={17} />;
-  }
-
-  // -------------------------------------------------------
-  // RENDER
-  // -------------------------------------------------------
+  const emptyMessage =
+    notifications.length === 0
+      ? "New updates will appear here."
+      : "Try changing your search or filters.";
 
   return (
     <section className="notifications-page">
-
-      {/* PAGE HEADER */}
       <header className="notifications-page-header">
-        <div className="notifications-header-title">
-          <span
-            className="notifications-header-icon"
-            aria-hidden="true"
-          >
-            <Bell size={25} strokeWidth={1.8} />
-          </span>
-
-          <div>
-            <p className="notifications-eyebrow">
-              WORKFLOW AUTOMATION
-            </p>
-
-            <h2>Notifications</h2>
-
-            <p>
-              Event updates, reminders and approval notifications
-            </p>
-          </div>
+        <div>
+          <p className="notifications-eyebrow">WORKFLOW AUTOMATION</p>
+          <h2>Notifications</h2>
+          <p>Track event updates, reminders, and approvals in one place.</p>
         </div>
 
-        <div className="notifications-header-actions">
-          <select
-            className="notifications-event-select"
-            value={selectedEventId}
-            onChange={(event) =>
-              setSelectedEventId(event.target.value)
-            }
-            aria-label="Filter notifications by event"
-          >
-            <option value="all">All events</option>
-
-            {events.map((event, index) => {
-              const id = getId(event);
-
-              return (
-                <option
-                  value={id}
-                  key={id || `event-${index}`}
-                >
-                  {getEventName(event)}
-                </option>
-              );
-            })}
-          </select>
-
-          <button
-            type="button"
-            className="notifications-secondary-button"
-            onClick={() => loadData(true)}
-            disabled={loading || refreshing}
-          >
-            <RefreshCw
-              size={15}
-              className={refreshing ? "is-spinning" : ""}
-            />
-
-            {refreshing ? "Refreshing..." : "Refresh"}
-          </button>
-
-          <button
-            type="button"
-            className="notifications-primary-button"
-            onClick={handleMarkAllRead}
-            disabled={unreadCount === 0 || markingAll}
-          >
-            <CheckCheck size={16} />
-
-            {markingAll
-              ? "Marking..."
-              : `Mark all read (${unreadCount})`}
-          </button>
-        </div>
+        <button
+          type="button"
+          className="notifications-primary-button"
+          onClick={handleMarkAllRead}
+          disabled={unreadCount === 0 || markingAll || Boolean(processingId)}
+        >
+          {markingAll ? "Marking..." : `Mark all read (${unreadCount})`}
+        </button>
       </header>
 
-      {/* ERROR MESSAGE */}
       {error && (
         <div
           className="notifications-alert notifications-alert-error"
           role="alert"
         >
-          <CircleAlert size={17} />
-
           <span>{error}</span>
-
           <button
             type="button"
-            onClick={() => setError("")}
+            onClick={() => {
+              setActionError("");
+              setLoadError("");
+            }}
             aria-label="Dismiss error"
           >
-            <X size={17} />
+            ×
           </button>
         </div>
       )}
 
-      {/* SUCCESS MESSAGE */}
-      {successMessage && (
+      {success && (
         <div
           className="notifications-alert notifications-alert-success"
           role="status"
         >
-          <CheckCircleIcon />
-
-          <span>{successMessage}</span>
-
+          <span>{success}</span>
           <button
             type="button"
-            onClick={() => setSuccessMessage("")}
+            onClick={() => setSuccess("")}
             aria-label="Dismiss message"
           >
-            <X size={17} />
+            ×
           </button>
         </div>
       )}
 
-      {/* SUMMARY CARDS */}
-      <section className="notifications-summary-grid">
+      <section className="notifications-toolbar">
+        <input
+          type="search"
+          value={search}
+          onChange={(event) => setSearch(event.target.value)}
+          placeholder="Search notifications..."
+          aria-label="Search notifications"
+        />
 
-        <article className="notifications-summary-card summary-emails">
-          <span className="notifications-summary-icon">
-            <Inbox size={21} />
-          </span>
+        <select
+          value={selectedEventId}
+          onChange={(event) => setSelectedEventId(event.target.value)}
+          aria-label="Filter notifications by event"
+        >
+          <option value="all">All events</option>
+          {events.map((event, index) => {
+            const id = getEventId(event);
 
-          <div>
-            <span>Total Notifications</span>
+            return (
+              <option value={id} key={id || `event-${index}`}>
+                {getEventName(event)}
+              </option>
+            );
+          })}
+        </select>
 
-            <strong>
-              {loading ? "—" : stats.total}
-            </strong>
-          </div>
-        </article>
+        <select
+          value={readFilter}
+          onChange={(event) => setReadFilter(event.target.value)}
+          aria-label="Filter notifications by read status"
+        >
+          <option value="all">All statuses</option>
+          <option value="unread">Unread</option>
+          <option value="read">Read</option>
+        </select>
 
-        <article className="notifications-summary-card summary-reminders">
-          <span className="notifications-summary-icon">
-            <Bell size={21} />
-          </span>
-
-          <div>
-            <span>Unread Notifications</span>
-
-            <strong>
-              {loading ? "—" : stats.unread}
-            </strong>
-          </div>
-        </article>
-
-        <article className="notifications-summary-card summary-approvals">
-          <span className="notifications-summary-icon">
-            <ShieldCheck size={21} />
-          </span>
-
-          <div>
-            <span>Approval Alerts</span>
-
-            <strong>
-              {loading ? "—" : stats.approvalAlerts}
-            </strong>
-          </div>
-        </article>
-
+        <button
+          type="button"
+          className="notifications-secondary-button"
+          onClick={() => loadData(true)}
+          disabled={loading || refreshing}
+        >
+          {refreshing ? "Refreshing..." : "Refresh"}
+        </button>
       </section>
 
-      {/* MAIN CONTENT */}
-      <div className="notifications-layout">
+      <section className="notifications-summary-grid">
+        {[
+          ["Total notifications", stats.total],
+          ["Unread", stats.unread],
+          ["Approval alerts", stats.approvals],
+          ["Event reminders", stats.reminders],
+        ].map(([label, value]) => (
+          <article className="notifications-summary-card" key={label}>
+            <span>{label}</span>
+            <strong>{loading ? "—" : value}</strong>
+          </article>
+        ))}
+      </section>
 
-        {/* EVENT UPDATES */}
-        <section className="notifications-panel notifications-reminders-panel">
+      {loading ? (
+        <div className="notifications-empty">Loading notifications...</div>
+      ) : (
+        <div className="notifications-sections">
+          {/* Recent notifications */}
+          <section className="notifications-section">
+            <div className="notifications-section-heading">
+              <h3>Recent notifications</h3>
 
-          <div className="notifications-panel-header">
-            <h3>
-              <CalendarDays size={18} />
-              Event Updates
-            </h3>
-          </div>
-
-          <div className="notifications-panel-body">
-
-            <div className="notifications-next-reminder">
-              <span aria-hidden="true">
-                <Bell size={19} />
-              </span>
-
-              <p>
-                Event reminders are generated automatically
-                by the reminder scheduler. New reminders will
-                appear here when the backend creates them.
-              </p>
-            </div>
-
-            <div className="notifications-reminder-active">
-              <span className="notifications-reminder-illustration">
-                <Mail size={28} />
-              </span>
-
-              <h4>
-                {stats.eventReminders > 0
-                  ? "Event updates are available"
-                  : "You're up to date"}
-              </h4>
-
-              <p>
-                {stats.eventReminders > 0
-                  ? `${stats.eventReminders} event reminder notification(s) found.`
-                  : "Event reminders and updates will appear here when generated."}
-              </p>
-            </div>
-
-          </div>
-        </section>
-
-        {/* RIGHT COLUMN */}
-        <div className="notifications-right-column">
-
-          {/* APPROVAL NOTIFICATIONS */}
-          <section className="notifications-panel">
-
-            <div className="notifications-panel-header">
-              <h3>
-                <ShieldCheck size={18} />
-                Approval Notifications
-              </h3>
-
-              {approvalRows.length > APPROVAL_PREVIEW_COUNT && (
+              {filteredNotifications.length > RECENT_PREVIEW_COUNT && (
                 <button
                   type="button"
-                  className="notifications-view-all"
-                  onClick={() =>
-                    setShowAllApprovals((value) => !value)
-                  }
+                  className="notifications-secondary-button"
+                  onClick={() => setShowAllRecent((value) => !value)}
                 >
-                  {showAllApprovals ? "Show less" : "View All"} →
+                  {showAllRecent ? "Show less" : "View all"}
                 </button>
               )}
             </div>
 
-            {loading ? (
+            {visibleRecent.length === 0 ? (
               <div className="notifications-empty">
-                Loading approvals...
-              </div>
-            ) : approvalRows.length === 0 ? (
-              <div className="notifications-empty">
-                <Inbox size={22} />
-                <span>No approval notifications yet.</span>
+                <h3>No notifications found</h3>
+                <p>{emptyMessage}</p>
               </div>
             ) : (
-              <div className="notifications-table-wrap">
-
-                <table className="notifications-table">
-                  <thead>
-                    <tr>
-                      <th>Expense Item</th>
-                      <th>Amount</th>
-                      <th>Status</th>
-                      <th>Action Date</th>
-                    </tr>
-                  </thead>
-
-                  <tbody>
-                    {visibleApprovalRows.map((row, index) => (
-                      <tr
-                        key={row.id || `approval-${index}`}
-                      >
-                        <td>{row.item}</td>
-
-                        <td>
-                          {formatMoney(row.amount)}
-                        </td>
-
-                        <td>
-                          <span
-                            className={`notifications-status status-${row.status.toLowerCase()}`}
-                          >
-                            {row.status}
-                          </span>
-                        </td>
-
-                        <td>{formatDate(row.date)}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-
-              </div>
-            )}
-
-          </section>
-
-          {/* RECENT NOTIFICATIONS */}
-          <section className="notifications-panel">
-
-            <div className="notifications-panel-header">
-              <h3>
-                <Bell size={18} />
-                Recent Notifications
-              </h3>
-
-              {scopedNotifications.length > RECENT_PREVIEW_COUNT && (
-                <button
-                  type="button"
-                  className="notifications-view-all"
-                  onClick={() =>
-                    setShowAllRecent((value) => !value)
-                  }
-                >
-                  {showAllRecent ? "Show less" : "View All"} →
-                </button>
-              )}
-            </div>
-
-            {loading ? (
-              <div className="notifications-empty">
-                Loading notifications...
-              </div>
-            ) : visibleRecent.length === 0 ? (
-              <div className="notifications-empty">
-                <Inbox size={22} />
-                <span>No notifications found.</span>
-              </div>
-            ) : (
-              <ul
-                className={`notifications-recent-list ${
-                  showAllRecent ? "is-expanded" : ""
-                }`}
-              >
+              <ul className="notifications-list">
                 {visibleRecent.map((notification, index) => {
-                  const id =
-                    getNotificationId(notification) ||
-                    `notification-${index}`;
-
-                  const tone = getTone(notification);
+                  const id = getNotificationId(notification);
                   const isRead = Boolean(notification?.is_read);
-                  const busy = processingId === id;
-                  const createdAt =
-                    getNotificationDate(notification);
+                  const busy = Boolean(id) && processingId === id;
+                  const createdAt = getNotificationDate(notification);
 
                   return (
                     <li
-                      key={id}
-                      className={`notifications-recent-item ${
-                        isRead ? "is-read" : "is-unread"
+                      key={id || `notification-${index}`}
+                      className={`notifications-card ${
+                        isRead ? "" : "is-unread"
                       }`}
                     >
-                      <span
-                        className={`notifications-recent-icon tone-${tone}`}
-                        aria-hidden="true"
-                      >
-                        {renderToneIcon(tone)}
-                      </span>
+                      <div className="notifications-card-top">
+                        <span
+                          className={`notifications-badge tone-${getTone(
+                            notification
+                          )}`}
+                        >
+                          {getCategory(notification)}
+                        </span>
 
-                      <button
-                        type="button"
-                        className="notifications-recent-text"
-                        onClick={() =>
-                          handleMarkRead(notification)
-                        }
-                        disabled={busy || isRead}
-                        title={
-                          isRead
-                            ? "Already read"
-                            : "Mark as read"
-                        }
-                      >
-                        {notification?.title &&
-                        notification?.message ? (
-                          <>
-                            <strong>
-                              {notification.title}:{" "}
-                            </strong>
+                        <span className="notifications-card-date">
+                          {formatDate(createdAt)}
+                          {createdAt && ` · ${formatTime(createdAt)}`}
+                        </span>
+                      </div>
 
-                            {notification.message}
-                          </>
-                        ) : (
-                          notification?.message ||
-                          notification?.title ||
-                          "You have a new update."
-                        )}
-
+                      <h4>
+                        {notification?.title || "Notification"}
                         {!isRead && (
                           <span className="notifications-unread-label">
                             Unread
                           </span>
                         )}
-                      </button>
+                      </h4>
 
-                      <span className="notifications-recent-date">
-                        {formatDate(createdAt)}
+                      <p>{notification?.message || "You have a new update."}</p>
 
-                        {createdAt
-                          ? ` · ${formatTime(createdAt)}`
-                          : ""}
-                      </span>
+                      <div className="notifications-card-actions">
+                        {!isRead && (
+                          <button
+                            type="button"
+                            className="notifications-secondary-button"
+                            onClick={() => handleMarkRead(notification)}
+                            disabled={Boolean(processingId) || markingAll}
+                          >
+                            Mark as read
+                          </button>
+                        )}
 
-                      <button
-                        type="button"
-                        className="notifications-recent-delete"
-                        onClick={() =>
-                          handleDelete(notification)
-                        }
-                        disabled={busy}
-                        aria-label="Delete notification"
-                        title="Delete notification"
-                      >
-                        <Trash2 size={16} />
-                      </button>
+                        <button
+                          type="button"
+                          className="notifications-danger-button"
+                          onClick={() => handleDelete(notification)}
+                          disabled={Boolean(processingId) || markingAll}
+                        >
+                          {busy ? "Please wait..." : "Delete"}
+                        </button>
+                      </div>
                     </li>
                   );
                 })}
               </ul>
             )}
+          </section>
 
+          {/* Approval notifications */}
+          <section className="notifications-section">
+            <div className="notifications-section-heading">
+              <h3>Approval notifications</h3>
+
+              {approvalRows.length > APPROVAL_PREVIEW_COUNT && (
+                <button
+                  type="button"
+                  className="notifications-secondary-button"
+                  onClick={() => setShowAllApprovals((value) => !value)}
+                >
+                  {showAllApprovals ? "Show less" : "View all"}
+                </button>
+              )}
+            </div>
+
+            {approvalRows.length === 0 ? (
+              <div className="notifications-empty">
+                <p>No approval notifications found.</p>
+              </div>
+            ) : (
+              <div className="notifications-table-wrap">
+                <table className="notifications-table">
+                  <thead>
+                    <tr>
+                      <th>Expense item</th>
+                      <th>Amount</th>
+                      <th>Status</th>
+                      <th>Date</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {visibleApprovals.map((row, index) => (
+                      <tr key={row.id || `approval-${index}`}>
+                        <td>{row.item}</td>
+                        <td>{formatMoney(row.amount)}</td>
+                        <td>
+                          <span
+                            className={`notifications-badge approval-${row.status.toLowerCase()}`}
+                          >
+                            {row.status}
+                          </span>
+                        </td>
+                        <td>{formatDate(row.date)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
           </section>
         </div>
-      </div>
+      )}
 
-      {/* FOOTER */}
-      <p className="notifications-footer-note">
-        <Clock3 size={14} />
-
-        Notifications refresh automatically every 10 seconds
-        while this page is open. Select an unread notification
-        to mark it as read.
+      <p className="notifications-note">
+        Notifications refresh automatically every 10 seconds while this page is
+        open. Event reminders appear when the backend scheduler creates them.
       </p>
-
     </section>
-  );
-}
-
-// ---------------------------------------------------------
-// SUCCESS ICON
-// ---------------------------------------------------------
-
-function CheckCircleIcon() {
-  return (
-    <Check size={17} aria-hidden="true" />
   );
 }
