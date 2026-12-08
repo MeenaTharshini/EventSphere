@@ -1,4 +1,3 @@
-
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   getEvents,
@@ -9,6 +8,8 @@ import {
   getResources,
 } from "./api";
 import "./Scheduling.css";
+
+/* -------------------- Constants -------------------- */
 
 const EVENT_TYPES = [
   "Conference",
@@ -24,12 +25,15 @@ const EVENT_TYPES = [
 
 const EVENT_STATUSES = ["Scheduled", "Confirmed", "Pending", "Cancelled"];
 
+const DEFAULT_START_TIME = "10:00";
+const DEFAULT_END_TIME = "16:00";
+
 const EMPTY_FORM = {
   name: "",
   event_type: "Conference",
   event_date: "",
-  start_time: "10:00",
-  end_time: "16:00",
+  start_time: DEFAULT_START_TIME,
+  end_time: DEFAULT_END_TIME,
   venue_id: "",
   attendee_count: "100",
   status: "Scheduled",
@@ -38,6 +42,8 @@ const EMPTY_FORM = {
 
 const PAGE_SIZE = 5;
 const pad = (value) => String(value).padStart(2, "0");
+
+/* -------------------- Helpers -------------------- */
 
 function todayString() {
   const date = new Date();
@@ -69,6 +75,21 @@ function eventDate(event) {
   return String(event?.event_date ?? event?.date ?? "").slice(0, 10);
 }
 
+function eventEndDate(event) {
+  return (
+    String(event?.end_date ?? event?.event_end_date ?? "").slice(0, 10) ||
+    eventDate(event)
+  );
+}
+
+function eventStartTime(event) {
+  return String(event?.start_time || DEFAULT_START_TIME).slice(0, 5);
+}
+
+function eventEndTime(event) {
+  return String(event?.end_time || DEFAULT_END_TIME).slice(0, 5);
+}
+
 function eventStatus(event) {
   return event?.status ?? "Scheduled";
 }
@@ -84,15 +105,58 @@ function eventResourceIds(event) {
     : [];
 }
 
+function parseDate(value) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(value || ""))) return null;
+  const [year, month, day] = value.split("-").map(Number);
+  const parsed = new Date(year, month - 1, day, 12, 0, 0);
+  return Number.isNaN(parsed.getTime()) ? null : parsed;
+}
+
+function addDays(value, days) {
+  const parsed = parseDate(value);
+  if (!parsed) return value;
+  parsed.setDate(parsed.getDate() + days);
+  return `${parsed.getFullYear()}-${pad(parsed.getMonth() + 1)}-${pad(parsed.getDate())}`;
+}
+
+function daysBetween(startValue, endValue) {
+  const start = parseDate(startValue);
+  const end = parseDate(endValue);
+  if (!start || !end) return 0;
+  return Math.max(0, Math.round((end - start) / 86400000));
+}
+
+function minutes(value) {
+  const match = String(value || "").match(/^(\d{1,2}):(\d{2})$/);
+  if (!match) return NaN;
+
+  const hours = Number(match[1]);
+  const mins = Number(match[2]);
+
+  if (hours > 23 || mins > 59) return NaN;
+  return hours * 60 + mins;
+}
+
+function toDateTime(dateValue, timeValue) {
+  if (!parseDate(dateValue) || !Number.isFinite(minutes(timeValue))) return null;
+  const parsed = new Date(`${dateValue}T${String(timeValue).padStart(5, "0")}:00`);
+  return Number.isNaN(parsed.getTime()) ? null : parsed;
+}
+
+function overlaps(startA, endA, startB, endB) {
+  if (!startA || !endA || !startB || !endB) return false;
+  // Adjacent events are allowed: 10:00–12:00 and 12:00–13:00 do not overlap.
+  return startA < endB && startB < endA;
+}
+
 function formatDate(value) {
   if (!value) return "Not scheduled";
 
-  const date = new Date(`${String(value).slice(0, 10)}T12:00:00`);
-
+  const date = parseDate(String(value).slice(0, 10)) ?? new Date(value);
   if (Number.isNaN(date.getTime())) return String(value);
 
   return date.toLocaleDateString("en-IN", {
-    day: "2-digit",
+    day: "numeric",
     month: "short",
     year: "numeric",
   });
@@ -125,32 +189,10 @@ function timeRange(event) {
   return `${formatTime(event?.start_time)} – ${formatTime(event?.end_time)}`;
 }
 
-function minutes(value) {
-  const match = String(value || "").match(/^(\d{1,2}):(\d{2})$/);
-
-  if (!match) return NaN;
-
-  const hours = Number(match[1]);
-  const mins = Number(match[2]);
-
-  if (hours > 23 || mins > 59) return NaN;
-
-  return hours * 60 + mins;
-}
-
-function overlaps(startA, endA, startB, endB) {
-  const a = minutes(startA);
-  const b = minutes(endA);
-  const c = minutes(startB);
-  const d = minutes(endB);
-
-  if ([a, b, c, d].some(Number.isNaN)) return false;
-
-  return a < d && c < b;
-}
-
 function isCancelled(event) {
-  return String(eventStatus(event)).toLowerCase() === "cancelled";
+  return ["cancelled", "canceled"].includes(
+    String(eventStatus(event)).trim().toLowerCase()
+  );
 }
 
 function calendarDays(year, month) {
@@ -175,6 +217,8 @@ function statusClass(status) {
     .replace(/[^a-z0-9]+/g, "-");
 }
 
+/* -------------------- Scheduling component -------------------- */
+
 export default function Scheduling({ user }) {
   const [events, setEvents] = useState([]);
   const [venues, setVenues] = useState([]);
@@ -190,7 +234,7 @@ export default function Scheduling({ user }) {
   const [statusFilter, setStatusFilter] = useState("All");
 
   const [showForm, setShowForm] = useState(true);
-  const [editingId, setEditingId] = useState(null);
+  const [editingEvent, setEditingEvent] = useState(null);
   const [availabilityChecked, setAvailabilityChecked] = useState(false);
   const [page, setPage] = useState(1);
 
@@ -206,11 +250,15 @@ export default function Scheduling({ user }) {
 
   const [selectedDate, setSelectedDate] = useState(todayString());
 
+  const editingId = editingEvent ? getId(editingEvent) : null;
+
   const userRole = String(user?.role ?? user?.user?.role ?? "")
     .trim()
     .toLowerCase();
 
   const canManage = ["admin", "administrator", "organizer"].includes(userRole);
+
+  /* -------------------- Load data -------------------- */
 
   const loadData = useCallback(async () => {
     setLoading(true);
@@ -259,6 +307,8 @@ export default function Scheduling({ user }) {
     loadData();
   }, [loadData]);
 
+  /* -------------------- Venue, time and conflict checks -------------------- */
+
   const selectedVenue = useMemo(
     () => venues.find((venue) => getId(venue) === String(form.venue_id)),
     [venues, form.venue_id]
@@ -267,37 +317,42 @@ export default function Scheduling({ user }) {
   const venueCapacity = Number(selectedVenue?.capacity) || 0;
   const attendeeCount = Number(form.attendee_count);
 
+  // A multi-day event keeps its original length when it is rescheduled here.
+  const formEndDate = useMemo(() => {
+    if (!form.event_date) return "";
+    if (!editingEvent) return form.event_date;
+
+    const span = daysBetween(
+      eventDate(editingEvent),
+      eventEndDate(editingEvent)
+    );
+
+    return addDays(form.event_date, span);
+  }, [form.event_date, editingEvent]);
+
+  const formStart = toDateTime(form.event_date, form.start_time);
+  const formEnd = toDateTime(formEndDate, form.end_time);
+
+  const validTime = Boolean(formStart && formEnd && formStart < formEnd);
+
   const venueConflict = useMemo(() => {
-    if (!form.event_date || !form.venue_id) return false;
+    if (!form.event_date || !form.venue_id || !validTime) return false;
 
     return events.some((event) => {
       if (isCancelled(event)) return false;
 
-      if (
-        editingId !== null &&
-        editingId !== undefined &&
-        getId(event) === String(editingId)
-      ) {
-        return false;
-      }
+      if (editingId && getId(event) === editingId) return false;
 
-      return (
-        eventDate(event) === form.event_date &&
-        eventVenueId(event) === String(form.venue_id) &&
-        overlaps(
-          event.start_time,
-          event.end_time,
-          form.start_time,
-          form.end_time
-        )
+      if (eventVenueId(event) !== String(form.venue_id)) return false;
+
+      return overlaps(
+        formStart,
+        formEnd,
+        toDateTime(eventDate(event), eventStartTime(event)),
+        toDateTime(eventEndDate(event), eventEndTime(event))
       );
     });
-  }, [events, form, editingId]);
-
-  const validTime =
-    Number.isFinite(minutes(form.start_time)) &&
-    Number.isFinite(minutes(form.end_time)) &&
-    minutes(form.start_time) < minutes(form.end_time);
+  }, [events, form.event_date, form.venue_id, validTime, formStart, formEnd, editingId]);
 
   const capacityExceeded =
     Boolean(selectedVenue) &&
@@ -314,6 +369,8 @@ export default function Scheduling({ user }) {
     attendeeCount >= 0 &&
     !venueConflict &&
     !capacityExceeded;
+
+  /* -------------------- Calendar and lists -------------------- */
 
   const calendarYear = calendarDate.getFullYear();
   const calendarMonth = calendarDate.getMonth();
@@ -391,6 +448,8 @@ export default function Scheduling({ user }) {
     (event) => String(eventStatus(event)).toLowerCase() === "confirmed"
   );
 
+  /* -------------------- Form helpers -------------------- */
+
   function setField(event) {
     const { name, value } = event.target;
 
@@ -406,11 +465,11 @@ export default function Scheduling({ user }) {
 
   function openNewForm(date = selectedDate) {
     if (!canManage) {
-      setError("Only Admins and Organizers can schedule events.");
+      setError("Only admins and organizers can schedule events.");
       return;
     }
 
-    setEditingId(null);
+    setEditingEvent(null);
     setForm({
       ...EMPTY_FORM,
       event_date: date || todayString(),
@@ -433,14 +492,14 @@ export default function Scheduling({ user }) {
 
     const date = eventDate(event);
 
-    setEditingId(id);
+    setEditingEvent(event);
     setForm({
       ...EMPTY_FORM,
       name: eventName(event),
       event_type: eventType(event),
       event_date: date,
-      start_time: String(event.start_time || "10:00").slice(0, 5),
-      end_time: String(event.end_time || "16:00").slice(0, 5),
+      start_time: eventStartTime(event),
+      end_time: eventEndTime(event),
       venue_id: eventVenueId(event),
       attendee_count: String(event.attendee_count ?? 0),
       status: eventStatus(event),
@@ -449,14 +508,12 @@ export default function Scheduling({ user }) {
 
     setSelectedDate(date || todayString());
 
-    if (date) {
-      const parsedDate = new Date(`${date}T12:00:00`);
+    const parsedDate = parseDate(date);
 
-      if (!Number.isNaN(parsedDate.getTime())) {
-        setCalendarDate(
-          new Date(parsedDate.getFullYear(), parsedDate.getMonth(), 1)
-        );
-      }
+    if (parsedDate) {
+      setCalendarDate(
+        new Date(parsedDate.getFullYear(), parsedDate.getMonth(), 1)
+      );
     }
 
     setAvailabilityChecked(false);
@@ -469,7 +526,7 @@ export default function Scheduling({ user }) {
     if (saving) return;
 
     setShowForm(false);
-    setEditingId(null);
+    setEditingEvent(null);
     setAvailabilityChecked(false);
   }
 
@@ -517,6 +574,8 @@ export default function Scheduling({ user }) {
     setNotice("No scheduling conflict was found in the currently loaded events.");
   }
 
+  /* -------------------- Create / update -------------------- */
+
   async function handleSubmit(event) {
     event.preventDefault();
 
@@ -546,18 +605,31 @@ export default function Scheduling({ user }) {
       name: form.name.trim(),
       event_type: form.event_type,
       event_date: form.event_date,
+      end_date: formEndDate,
       start_time: form.start_time,
       end_time: form.end_time,
       venue_id: String(form.venue_id),
+      venue: selectedVenue?.name ?? selectedVenue?.venue_name ?? "",
       attendee_count: attendeeCount,
       status: form.status,
       resource_ids: form.resource_ids.map(String),
     };
 
+    // Preserve fields this page does not edit so an update never wipes them.
+    if (editingEvent) {
+      if (editingEvent.budget != null && Number.isFinite(Number(editingEvent.budget))) {
+        payload.budget = Number(editingEvent.budget);
+      }
+
+      if (Array.isArray(editingEvent.vendor_ids)) {
+        payload.vendor_ids = editingEvent.vendor_ids.map(String);
+      }
+    }
+
     setSaving(true);
 
     try {
-      if (editingId !== null && editingId !== undefined) {
+      if (editingId) {
         await updateEvent(editingId, payload);
         setNotice("Event schedule updated successfully.");
       } else {
@@ -568,14 +640,14 @@ export default function Scheduling({ user }) {
       const savedDate = form.event_date;
       setSelectedDate(savedDate);
 
-      const date = new Date(`${savedDate}T12:00:00`);
+      const date = parseDate(savedDate);
 
-      if (!Number.isNaN(date.getTime())) {
+      if (date) {
         setCalendarDate(new Date(date.getFullYear(), date.getMonth(), 1));
       }
 
       setShowForm(false);
-      setEditingId(null);
+      setEditingEvent(null);
       setAvailabilityChecked(false);
 
       await loadData();
@@ -585,6 +657,8 @@ export default function Scheduling({ user }) {
       setSaving(false);
     }
   }
+
+  /* -------------------- Delete -------------------- */
 
   async function handleDelete(event) {
     if (!canManage) {
@@ -601,7 +675,7 @@ export default function Scheduling({ user }) {
 
     if (
       !window.confirm(
-        `Delete "${eventName(event)}"? This action cannot be undone.`
+        `Delete "${eventName(event)}"? This cannot be undone.`
       )
     ) {
       return;
@@ -621,6 +695,8 @@ export default function Scheduling({ user }) {
       setDeletingId(null);
     }
   }
+
+  /* -------------------- Calendar helpers -------------------- */
 
   function selectDay(day) {
     if (!day) return;
@@ -650,15 +726,17 @@ export default function Scheduling({ user }) {
     );
   }
 
+  /* -------------------- Render -------------------- */
+
   return (
     <main className="scheduling-page">
       <header className="scheduling-topbar">
         <div className="scheduling-title-block">
-          <p className="scheduling-eyebrow">EVENTSPHERE WORKSPACE</p>
-          <h1>Event Scheduling</h1>
+          <p className="scheduling-eyebrow">EVENT MANAGEMENT</p>
+          <h2>Scheduling</h2>
           <p className="scheduling-subtitle">
-            Schedule your events by selecting a date, time and venue.
-            Check for conflicts and availability before confirming.
+            Schedule events by choosing a date, time, and venue. Check for
+            conflicts and availability before confirming.
           </p>
         </div>
 
@@ -669,16 +747,18 @@ export default function Scheduling({ user }) {
             onClick={loadData}
             disabled={loading}
           >
-            ↻ {loading ? "Loading..." : "Refresh"}
+            {loading ? "Refreshing..." : "Refresh"}
           </button>
 
-          <button
-            type="button"
-            className="schedule-btn schedule-btn-primary"
-            onClick={() => openNewForm(selectedDate)}
-          >
-            + Add Schedule
-          </button>
+          {canManage && (
+            <button
+              type="button"
+              className="schedule-btn schedule-btn-primary"
+              onClick={() => openNewForm(selectedDate)}
+            >
+              + Add schedule
+            </button>
+          )}
 
           {canManage && showForm && (
             <button
@@ -687,7 +767,7 @@ export default function Scheduling({ user }) {
               onClick={closeForm}
               disabled={saving}
             >
-              × Close form
+              Close form
             </button>
           )}
         </div>
@@ -695,7 +775,6 @@ export default function Scheduling({ user }) {
 
       {notice && (
         <div className="schedule-alert schedule-alert-success" role="status">
-          <span>✓</span>
           <p>{notice}</p>
           <button type="button" onClick={() => setNotice("")} aria-label="Dismiss notification">
             ×
@@ -705,7 +784,6 @@ export default function Scheduling({ user }) {
 
       {error && (
         <div className="schedule-alert schedule-alert-error" role="alert">
-          <span>!</span>
           <p>{error}</p>
           <button type="button" onClick={() => setError("")} aria-label="Dismiss error">
             ×
@@ -722,13 +800,9 @@ export default function Scheduling({ user }) {
             <div className="schedule-panel-heading">
               <div>
                 <span className="schedule-section-label">
-                  {editingId !== null ? "EDIT SCHEDULE" : "EVENT DETAILS"}
+                  {editingId ? "UPDATE DETAILS" : "NEW SCHEDULE"}
                 </span>
-                <h2>
-                  {editingId !== null
-                    ? "Update Event"
-                    : "Create New Event Schedule"}
-                </h2>
+                <h2>{editingId ? "Edit schedule" : "Create an event schedule"}</h2>
               </div>
 
               <button
@@ -744,19 +818,19 @@ export default function Scheduling({ user }) {
 
             <div className="schedule-form-grid">
               <label className="schedule-field schedule-field-wide">
-                <span>Event Name <b>*</b></span>
+                <span>Event name</span>
                 <input
                   name="name"
                   value={form.name}
                   onChange={setField}
-                  placeholder="e.g. Tech Conference 2026"
+                  placeholder="e.g. Annual Tech Summit"
                   maxLength={150}
                   required
                 />
               </label>
 
               <label className="schedule-field">
-                <span>Event Type <b>*</b></span>
+                <span>Event type</span>
                 <select
                   name="event_type"
                   value={form.event_type}
@@ -782,7 +856,7 @@ export default function Scheduling({ user }) {
               </label>
 
               <label className="schedule-field">
-                <span>Date <b>*</b></span>
+                <span>Date</span>
                 <input
                   type="date"
                   name="event_date"
@@ -793,7 +867,7 @@ export default function Scheduling({ user }) {
               </label>
 
               <label className="schedule-field">
-                <span>Attendees <b>*</b></span>
+                <span>Attendee count</span>
                 <input
                   type="number"
                   name="attendee_count"
@@ -806,7 +880,7 @@ export default function Scheduling({ user }) {
               </label>
 
               <label className="schedule-field">
-                <span>Start Time <b>*</b></span>
+                <span>Start time</span>
                 <input
                   type="time"
                   name="start_time"
@@ -817,7 +891,7 @@ export default function Scheduling({ user }) {
               </label>
 
               <label className="schedule-field">
-                <span>End Time <b>*</b></span>
+                <span>End time</span>
                 <input
                   type="time"
                   name="end_time"
@@ -828,7 +902,7 @@ export default function Scheduling({ user }) {
               </label>
 
               <label className="schedule-field schedule-field-wide">
-                <span>Venue <b>*</b></span>
+                <span>Registered venue</span>
                 <select
                   name="venue_id"
                   value={form.venue_id}
@@ -855,7 +929,7 @@ export default function Scheduling({ user }) {
 
               {resources.length > 0 && (
                 <fieldset className="schedule-resource-field schedule-field-wide">
-                  <legend>Required Resources (optional)</legend>
+                  <legend>Required resources (optional)</legend>
                   <div className="schedule-resource-list">
                     {resources.map((resource, index) => {
                       const id = getId(resource);
@@ -899,6 +973,7 @@ export default function Scheduling({ user }) {
                     ? "is-good"
                     : ""
               }`}
+              aria-live="polite"
             >
               <span className="schedule-inline-status-icon">
                 {venueConflict || capacityExceeded
@@ -910,12 +985,12 @@ export default function Scheduling({ user }) {
               <div>
                 <strong>
                   {venueConflict
-                    ? "Venue Conflict"
+                    ? "Venue conflict"
                     : capacityExceeded
-                      ? "Capacity Exceeded"
+                      ? "Capacity exceeded"
                       : availabilityChecked
-                        ? "Venue Available!"
-                        : "Check Venue Availability"}
+                        ? "Venue available"
+                        : "Check venue availability"}
                 </strong>
                 <p>
                   {venueConflict
@@ -936,7 +1011,7 @@ export default function Scheduling({ user }) {
                 onClick={checkAvailability}
                 disabled={saving || loading}
               >
-                ◷ Check Availability
+                Check availability
               </button>
 
               <button
@@ -946,9 +1021,9 @@ export default function Scheduling({ user }) {
               >
                 {saving
                   ? "Saving..."
-                  : editingId !== null
-                    ? "Save Changes"
-                    : "✓ Schedule Event"}
+                  : editingId
+                    ? "Save changes"
+                    : "Schedule event"}
               </button>
             </div>
           </form>
@@ -956,14 +1031,14 @@ export default function Scheduling({ user }) {
           <section className="schedule-panel schedule-create-panel schedule-form-placeholder">
             <div className="schedule-placeholder-icon">＋</div>
             <h2>Ready to plan your next event?</h2>
-            <p>Create a schedule, select a venue and check for time conflicts.</p>
+            <p>Create a schedule, select a venue, and check for time conflicts.</p>
             {canManage && (
               <button
                 type="button"
                 className="schedule-btn schedule-btn-primary"
                 onClick={() => openNewForm(selectedDate)}
               >
-                + Create New Schedule
+                + Create schedule
               </button>
             )}
           </section>
@@ -975,9 +1050,7 @@ export default function Scheduling({ user }) {
               type="button"
               className="schedule-month-nav"
               onClick={() =>
-                setCalendarDate(
-                  new Date(calendarYear, calendarMonth - 1, 1)
-                )
+                setCalendarDate(new Date(calendarYear, calendarMonth - 1, 1))
               }
               aria-label="Previous month"
             >
@@ -990,9 +1063,7 @@ export default function Scheduling({ user }) {
               type="button"
               className="schedule-month-nav"
               onClick={() =>
-                setCalendarDate(
-                  new Date(calendarYear, calendarMonth + 1, 1)
-                )
+                setCalendarDate(new Date(calendarYear, calendarMonth + 1, 1))
               }
               aria-label="Next month"
             >
@@ -1037,22 +1108,24 @@ export default function Scheduling({ user }) {
                   aria-label={`${formatDate(date)}${hasEvents ? ", has events" : ""}`}
                 >
                   {day}
-                  {hasEvents && <i />}
                 </button>
               );
             })}
           </div>
 
           <div className="schedule-calendar-legend">
-            <span><i className="legend-dot legend-dot-available" /> Available</span>
-            <span><i className="legend-dot legend-dot-booked" /> Booked</span>
-            <span><i className="legend-dot legend-dot-selected" /> Selected</span>
+            <span><i className="schedule-legend-dot schedule-legend-booked" /> Has events</span>
+            <span><i className="schedule-legend-dot schedule-legend-today" /> Today</span>
+            <span><i className="schedule-legend-dot schedule-legend-selected" /> Selected</span>
           </div>
 
           <div className="schedule-selected-date">
             <span className="schedule-section-label">SELECTED DATE</span>
             <strong>{formatDate(selectedDate)}</strong>
-            <p>{eventsForSelectedDate.length} event(s) scheduled</p>
+            <p>
+              {eventsForSelectedDate.length}{" "}
+              {eventsForSelectedDate.length === 1 ? "event" : "events"} scheduled
+            </p>
 
             {canManage && (
               <button
@@ -1082,7 +1155,8 @@ export default function Scheduling({ user }) {
 
               {eventsForSelectedDate.length > 3 && (
                 <small>
-                  +{eventsForSelectedDate.length - 3} more event(s)
+                  +{eventsForSelectedDate.length - 3} more{" "}
+                  {eventsForSelectedDate.length - 3 === 1 ? "event" : "events"}
                 </small>
               )}
             </div>
@@ -1100,17 +1174,21 @@ export default function Scheduling({ user }) {
             }`}
           >
             <span className="schedule-availability-symbol">
-              {venueConflict || capacityExceeded ? "!" : "✓"}
+              {venueConflict || capacityExceeded
+                ? "!"
+                : availabilityChecked
+                  ? "✓"
+                  : "i"}
             </span>
             <div>
               <strong>
                 {venueConflict
-                  ? "Venue Unavailable"
+                  ? "Venue unavailable"
                   : capacityExceeded
-                    ? "Capacity Exceeded"
+                    ? "Capacity exceeded"
                     : availabilityChecked
-                      ? "Venue Available!"
-                      : "Venue Availability"}
+                      ? "Venue available"
+                      : "Venue availability"}
               </strong>
               <p>
                 {venueConflict
@@ -1137,7 +1215,7 @@ export default function Scheduling({ user }) {
             <div className="schedule-overview-item">
               <span className="schedule-overview-icon">◷</span>
               <div>
-                <small>Time Slot</small>
+                <small>Time slot</small>
                 <strong>
                   {formatTime(form.start_time)} – {formatTime(form.end_time)}
                 </strong>
@@ -1161,8 +1239,8 @@ export default function Scheduling({ user }) {
             <div className="schedule-overview-item">
               <span className="schedule-overview-icon">▦</span>
               <div>
-                <small>Event Summary</small>
-                <strong>{activeEvents.length} active event(s)</strong>
+                <small>Event summary</small>
+                <strong>{activeEvents.length} active {activeEvents.length === 1 ? "event" : "events"}</strong>
                 <small>{confirmedEvents.length} confirmed</small>
               </div>
             </div>
@@ -1176,7 +1254,7 @@ export default function Scheduling({ user }) {
                 showForm ? checkAvailability() : openNewForm(selectedDate)
               }
             >
-              ✓ {showForm ? "Check Availability" : "Schedule Event"}
+              {showForm ? "Check availability" : "Schedule event"}
             </button>
           )}
 
@@ -1193,8 +1271,8 @@ export default function Scheduling({ user }) {
       <section className="schedule-panel schedule-events-panel">
         <div className="schedule-events-heading">
           <div>
-            <span className="schedule-section-label">EVENT MANAGEMENT</span>
-            <h2>Scheduled Events</h2>
+            <span className="schedule-section-label">SCHEDULE OVERVIEW</span>
+            <h2>Scheduled events</h2>
             <p>View and manage your upcoming event schedules.</p>
           </div>
 
@@ -1205,7 +1283,7 @@ export default function Scheduling({ user }) {
                 type="search"
                 value={search}
                 onChange={(event) => setSearch(event.target.value)}
-                placeholder="Search events..."
+                placeholder="Search events, venues, or types..."
                 aria-label="Search events"
               />
             </label>
@@ -1231,7 +1309,6 @@ export default function Scheduling({ user }) {
           </div>
         ) : visibleEvents.length === 0 ? (
           <div className="schedule-empty-state">
-            <span className="schedule-empty-icon">▦</span>
             <h3>
               {events.length ? "No matching events" : "No events scheduled yet"}
             </h3>
@@ -1247,7 +1324,7 @@ export default function Scheduling({ user }) {
                 className="schedule-btn schedule-btn-primary"
                 onClick={() => openNewForm(selectedDate)}
               >
-                + Create Schedule
+                + Create schedule
               </button>
             )}
           </div>
@@ -1257,8 +1334,8 @@ export default function Scheduling({ user }) {
               <thead>
                 <tr>
                   <th>#</th>
-                  <th>Event Name</th>
-                  <th>Date &amp; Time</th>
+                  <th>Event</th>
+                  <th>Date &amp; time</th>
                   <th>Venue</th>
                   <th>Attendees</th>
                   <th>Status</th>
@@ -1294,9 +1371,7 @@ export default function Scheduling({ user }) {
                       <td>
                         <div className="schedule-event-cell">
                           <strong>{eventName(event)}</strong>
-                          <span
-                            className={`schedule-type-tag type-${statusClass(eventType(event))}`}
-                          >
+                          <span className="schedule-type-tag">
                             {eventType(event)}
                           </span>
                         </div>
@@ -1305,6 +1380,8 @@ export default function Scheduling({ user }) {
                       <td>
                         <strong className="schedule-table-date">
                           {formatDate(eventDate(event))}
+                          {eventEndDate(event) !== eventDate(event) &&
+                            ` – ${formatDate(eventEndDate(event))}`}
                         </strong>
                         <small className="schedule-table-time">
                           {timeRange(event)}
@@ -1316,7 +1393,7 @@ export default function Scheduling({ user }) {
 
                       <td>
                         <span
-                          className={`schedule-status status-${statusClass(eventStatus(event))}`}
+                          className={`schedule-status schedule-status-${statusClass(eventStatus(event))}`}
                         >
                           {eventStatus(event)}
                         </span>
@@ -1330,10 +1407,9 @@ export default function Scheduling({ user }) {
                               className="schedule-edit-btn"
                               onClick={() => openEditForm(event)}
                               disabled={!id || saving}
-                              title="Edit event"
                               aria-label={`Edit ${eventName(event)}`}
                             >
-                              ✎
+                              Edit
                             </button>
 
                             <button
@@ -1341,10 +1417,9 @@ export default function Scheduling({ user }) {
                               className="schedule-delete-btn"
                               onClick={() => handleDelete(event)}
                               disabled={!id || deletingId === id}
-                              title="Delete event"
                               aria-label={`Delete ${eventName(event)}`}
                             >
-                              {deletingId === id ? "…" : "×"}
+                              {deletingId === id ? "Deleting..." : "Delete"}
                             </button>
                           </div>
                         ) : (

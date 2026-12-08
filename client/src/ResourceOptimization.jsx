@@ -33,9 +33,24 @@ const RESOURCE_TYPES = [
   "Other",
 ];
 
+const STATUS_FILTERS = [
+  "Available",
+  "Fully allocated",
+  "Overbooked",
+  "Maintenance",
+  "Unavailable",
+];
+
 const EMPTY_CONFLICTS = {
   resource_conflicts: [],
   venue_conflicts: [],
+};
+
+const FAILED_LABELS = {
+  overview: "overview",
+  availability: "availability",
+  conflicts: "conflicts",
+  events: "events",
 };
 
 /* -------------------- Helpers -------------------- */
@@ -50,6 +65,21 @@ function getArray(value, keys = []) {
   }
 
   return [];
+}
+
+function getId(item) {
+  const id =
+    item?.id ??
+    item?._id ??
+    item?.event_id ??
+    item?.resource_id ??
+    item?.venue_id;
+
+  return id == null ? "" : String(id);
+}
+
+function getEventName(event) {
+  return event?.name ?? event?.title ?? event?.event_name ?? "Untitled event";
 }
 
 function toDateString(date) {
@@ -70,7 +100,15 @@ function addDays(dateString, days) {
 function formatPercent(value) {
   const number = Number(value);
 
-  return Number.isFinite(number) ? `${number.toFixed(1)}%` : "0%";
+  return Number.isFinite(number) ? `${number.toFixed(1)}%` : "0.0%";
+}
+
+function formatNumber(value) {
+  const number = Number(value);
+
+  return Number.isFinite(number)
+    ? new Intl.NumberFormat("en-IN").format(number)
+    : "0";
 }
 
 function formatDateTime(value) {
@@ -86,22 +124,30 @@ function formatDateTime(value) {
   });
 }
 
+function getErrorMessage(error, fallback) {
+  const message = error?.message;
+
+  return typeof message === "string" && message.trim() ? message : fallback;
+}
+
 function getResourceStatus(resource) {
-  if (resource.overbooked) return "Overbooked";
+  if (resource?.overbooked) return "Overbooked";
 
-  if (resource.availability_status === "Maintenance") {
-    return "Maintenance";
-  }
+  if (resource?.availability_status === "Maintenance") return "Maintenance";
+  if (resource?.availability_status === "Unavailable") return "Unavailable";
 
-  if (resource.availability_status === "Unavailable") {
-    return "Unavailable";
-  }
-
-  if (Number(resource.available_quantity) <= 0) {
-    return "Fully allocated";
-  }
+  if (Number(resource?.available_quantity) <= 0) return "Fully allocated";
 
   return "Available";
+}
+
+function getUtilizationTone(value) {
+  const number = Number(value) || 0;
+
+  if (number > 100) return "danger";
+  if (number >= 80) return "warning";
+
+  return "normal";
 }
 
 function StatusPill({ status }) {
@@ -149,6 +195,9 @@ export default function ResourceOptimization() {
   );
 
   const [search, setSearch] = useState("");
+  const [typeFilter, setTypeFilter] = useState("All");
+  const [statusFilter, setStatusFilter] = useState("All");
+
   const [selectedEvent, setSelectedEvent] = useState("");
   const [resourceType, setResourceType] = useState("");
   const [quantity, setQuantity] = useState("1");
@@ -169,7 +218,7 @@ export default function ResourceOptimization() {
   /* -------------------- Load Data -------------------- */
 
   const loadData = useCallback(async () => {
-    if (!validRange) return;
+    if (!startDate || !endDate || startDate > endDate) return;
 
     const requestId = ++latestRequest.current;
 
@@ -189,6 +238,7 @@ export default function ResourceOptimization() {
         getEvents(),
       ]);
 
+    // A newer request has started, so this response is outdated.
     if (requestId !== latestRequest.current) return;
 
     const nextFailed = {
@@ -220,28 +270,40 @@ export default function ResourceOptimization() {
         : getArray(eventsResult.value, ["events", "items"])
     );
 
-    const failedNames = Object.keys(nextFailed).filter(
-      (key) => nextFailed[key]
-    );
+    const failedNames = Object.keys(nextFailed)
+      .filter((key) => nextFailed[key])
+      .map((key) => FAILED_LABELS[key]);
 
     if (failedNames.length > 0) {
       setError(
-        `Unable to load: ${failedNames.join(", ")}. Check the backend and refresh.`
+        `Unable to load: ${failedNames.join(", ")}. Check that the Python backend is running, then refresh.`
       );
     }
 
     setLoading(false);
     setRefreshing(false);
-  }, [startDate, endDate, validRange]);
+  }, [startDate, endDate]);
 
   useEffect(() => {
     loadData();
   }, [loadData]);
 
+  /* -------------------- Date Handlers -------------------- */
+
+  function handleStartDateChange(value) {
+    setStartDate(value);
+
+    // Keep the range valid when the start moves past the end.
+    if (value && endDate && value > endDate) {
+      setEndDate(value);
+    }
+  }
+
   /* -------------------- Derived Data -------------------- */
 
   const summary = overview?.summary || {};
-  const statValue = (value) => (failed.overview ? "—" : value ?? 0);
+
+  const statValue = (value) => (failed.overview ? "—" : formatNumber(value));
 
   const chartData = useMemo(
     () =>
@@ -255,32 +317,54 @@ export default function ResourceOptimization() {
     [overview]
   );
 
+  const availableTypes = useMemo(
+    () =>
+      [
+        ...new Set(
+          availability
+            .map((resource) => String(resource.type || "Other"))
+            .filter(Boolean)
+        ),
+      ].sort(),
+    [availability]
+  );
+
   const filteredAvailability = useMemo(() => {
     const term = search.trim().toLowerCase();
 
-    if (!term) return availability;
-
-    return availability.filter(
-      (resource) =>
+    return availability.filter((resource) => {
+      const matchesSearch =
+        !term ||
         String(resource.name || "").toLowerCase().includes(term) ||
-        String(resource.type || "").toLowerCase().includes(term)
-    );
-  }, [availability, search]);
+        String(resource.type || "").toLowerCase().includes(term);
+
+      const matchesType =
+        typeFilter === "All" || (resource.type || "Other") === typeFilter;
+
+      const matchesStatus =
+        statusFilter === "All" || getResourceStatus(resource) === statusFilter;
+
+      return matchesSearch && matchesType && matchesStatus;
+    });
+  }, [availability, search, typeFilter, statusFilter]);
 
   const unusedResources = getArray(overview, ["unused_resources"]);
 
-  const allConflicts = [
-    ...getArray(conflicts, ["resource_conflicts"]).map((conflict) => ({
-      ...conflict,
-      label: "Resource conflict",
-      title: conflict.resource_name,
-    })),
-    ...getArray(conflicts, ["venue_conflicts"]).map((conflict) => ({
-      ...conflict,
-      label: "Venue conflict",
-      title: conflict.venue_name,
-    })),
-  ];
+  const allConflicts = useMemo(
+    () => [
+      ...getArray(conflicts, ["resource_conflicts"]).map((conflict) => ({
+        ...conflict,
+        label: "Resource conflict",
+        title: conflict.resource_name || "Resource",
+      })),
+      ...getArray(conflicts, ["venue_conflicts"]).map((conflict) => ({
+        ...conflict,
+        label: "Venue conflict",
+        title: conflict.venue_name || "Venue",
+      })),
+    ],
+    [conflicts]
+  );
 
   const resourceRecommendations = getArray(recommendations, [
     "resource_recommendations",
@@ -295,6 +379,21 @@ export default function ResourceOptimization() {
   async function handleRecommendations(event) {
     event.preventDefault();
 
+    if (recommendationLoading) return;
+
+    const quantityNumber = Number(quantity);
+
+    if (
+      !Number.isInteger(quantityNumber) ||
+      quantityNumber < 1 ||
+      quantityNumber > 10000
+    ) {
+      setRecommendationError(
+        "Quantity must be a whole number between 1 and 10,000."
+      );
+      return;
+    }
+
     setRecommendationError("");
     setRecommendations(null);
     setRecommendationLoading(true);
@@ -303,13 +402,13 @@ export default function ResourceOptimization() {
       const result = await getResourceRecommendations({
         event_id: selectedEvent || null,
         required_resource_types: resourceType ? [resourceType] : [],
-        quantity_per_resource: Number(quantity),
+        quantity_per_resource: quantityNumber,
       });
 
-      setRecommendations(result);
+      setRecommendations(result || {});
     } catch (err) {
       setRecommendationError(
-        err?.message || "Unable to generate resource recommendations."
+        getErrorMessage(err, "Unable to generate resource recommendations.")
       );
     } finally {
       setRecommendationLoading(false);
@@ -321,12 +420,14 @@ export default function ResourceOptimization() {
   return (
     <section className="ro-page">
       <header className="ro-page-header">
-        <p className="ro-eyebrow">RESOURCE OPTIMIZATION</p>
-        <h2>Resource Utilization</h2>
-        <p className="ro-subtitle">
-          Monitor inventory, detect scheduling conflicts, and find suitable
-          resources for your events.
-        </p>
+        <div>
+          <p className="ro-eyebrow">RESOURCE OPTIMIZATION</p>
+          <h2>Resource utilization</h2>
+          <p>
+            Monitor inventory, detect scheduling conflicts, and find suitable
+            resources for your events.
+          </p>
+        </div>
       </header>
 
       {error && <Alert message={error} onDismiss={() => setError("")} />}
@@ -339,7 +440,7 @@ export default function ResourceOptimization() {
           <input
             type="date"
             value={startDate}
-            onChange={(event) => setStartDate(event.target.value)}
+            onChange={(event) => handleStartDateChange(event.target.value)}
           />
         </label>
 
@@ -347,7 +448,7 @@ export default function ResourceOptimization() {
           <span>End date</span>
           <input
             type="date"
-            min={startDate}
+            min={startDate || undefined}
             value={endDate}
             onChange={(event) => setEndDate(event.target.value)}
           />
@@ -370,9 +471,7 @@ export default function ResourceOptimization() {
       </section>
 
       {loading ? (
-        <div className="ro-empty ro-loading">
-          Loading resource optimization...
-        </div>
+        <div className="ro-empty">Loading resource optimization...</div>
       ) : (
         <>
           {/* -------------------- Stats -------------------- */}
@@ -423,7 +522,9 @@ export default function ResourceOptimization() {
 
               {chartData.length === 0 ? (
                 <div className="ro-empty">
-                  No resource utilization data available.
+                  {failed.overview
+                    ? "Utilization data could not be loaded."
+                    : "No resource utilization data available."}
                 </div>
               ) : (
                 <div className="ro-chart">
@@ -455,6 +556,12 @@ export default function ResourceOptimization() {
                       />
                       <Tooltip
                         cursor={{ fill: "#eaf5ef" }}
+                        contentStyle={{
+                          border: "1px solid #e2e9e1",
+                          borderRadius: 8,
+                          fontSize: 12,
+                          color: "#153f38",
+                        }}
                         formatter={(value) => [
                           formatPercent(value),
                           "Utilization",
@@ -478,18 +585,24 @@ export default function ResourceOptimization() {
                   <h3>Unused resources</h3>
                   <p>Resources with no current assignments</p>
                 </div>
-                <span className="ro-count">{unusedResources.length}</span>
+                <span className="ro-count">
+                  {failed.overview ? "—" : unusedResources.length}
+                </span>
               </div>
 
               {unusedResources.length === 0 ? (
-                <div className="ro-empty">No unused resources found.</div>
+                <div className="ro-empty">
+                  {failed.overview
+                    ? "Unused resources could not be loaded."
+                    : "No unused resources found."}
+                </div>
               ) : (
                 <div className="ro-details ro-scroll">
                   {unusedResources.map((resource, index) => (
-                    <p key={resource.id || resource._id || index}>
+                    <p key={getId(resource) || index}>
                       <span>
-                        <strong>{resource.name}</strong>
-                        {resource.type}
+                        <strong>{resource.name || "Unnamed resource"}</strong>
+                        {resource.type || "Other"}
                       </span>
                       <strong>Qty: {resource.quantity ?? 0}</strong>
                     </p>
@@ -508,14 +621,45 @@ export default function ResourceOptimization() {
                 <p>Inventory status during the selected date range</p>
               </div>
 
+              <span className="ro-count">
+                {failed.availability ? "—" : filteredAvailability.length}
+              </span>
+            </div>
+
+            <div className="ro-filters">
               <input
                 type="search"
-                className="ro-search"
                 value={search}
                 onChange={(event) => setSearch(event.target.value)}
-                placeholder="Search resources..."
+                placeholder="Search resources or types..."
                 aria-label="Search resources"
               />
+
+              <select
+                value={typeFilter}
+                onChange={(event) => setTypeFilter(event.target.value)}
+                aria-label="Filter resources by type"
+              >
+                <option value="All">All types</option>
+                {availableTypes.map((type) => (
+                  <option key={type} value={type}>
+                    {type}
+                  </option>
+                ))}
+              </select>
+
+              <select
+                value={statusFilter}
+                onChange={(event) => setStatusFilter(event.target.value)}
+                aria-label="Filter resources by status"
+              >
+                <option value="All">All statuses</option>
+                {STATUS_FILTERS.map((status) => (
+                  <option key={status} value={status}>
+                    {status}
+                  </option>
+                ))}
+              </select>
             </div>
 
             <div className="ro-table-wrap">
@@ -533,40 +677,44 @@ export default function ResourceOptimization() {
                 </thead>
 
                 <tbody>
-                  {filteredAvailability.map((resource, index) => (
-                    <tr key={resource.id || resource._id || index}>
-                      <td>
-                        <strong>{resource.name}</strong>
-                      </td>
-                      <td>{resource.type || "Other"}</td>
-                      <td>{resource.quantity ?? 0}</td>
-                      <td>{resource.allocated_quantity ?? 0}</td>
-                      <td>{resource.available_quantity ?? 0}</td>
-                      <td>
-                        <div className="ro-util">
-                          <span>
-                            {formatPercent(resource.utilization_percentage)}
-                          </span>
-                          <div className="ro-util-track">
-                            <div
-                              className="ro-util-fill"
-                              style={{
-                                width: `${Math.min(
-                                  Number(
-                                    resource.utilization_percentage || 0
-                                  ),
-                                  100
-                                )}%`,
-                              }}
-                            />
+                  {filteredAvailability.map((resource, index) => {
+                    const utilization = Number(
+                      resource.utilization_percentage || 0
+                    );
+
+                    return (
+                      <tr key={getId(resource) || index}>
+                        <td>
+                          <strong>{resource.name || "Unnamed resource"}</strong>
+                        </td>
+                        <td>{resource.type || "Other"}</td>
+                        <td>{resource.quantity ?? 0}</td>
+                        <td>{resource.allocated_quantity ?? 0}</td>
+                        <td>{resource.available_quantity ?? 0}</td>
+                        <td>
+                          <div className="ro-util">
+                            <span>{formatPercent(utilization)}</span>
+                            <div className="ro-util-track">
+                              <div
+                                className={`ro-util-fill ro-util-${getUtilizationTone(
+                                  utilization
+                                )}`}
+                                style={{
+                                  width: `${Math.min(
+                                    Math.max(utilization, 0),
+                                    100
+                                  )}%`,
+                                }}
+                              />
+                            </div>
                           </div>
-                        </div>
-                      </td>
-                      <td>
-                        <StatusPill status={getResourceStatus(resource)} />
-                      </td>
-                    </tr>
-                  ))}
+                        </td>
+                        <td>
+                          <StatusPill status={getResourceStatus(resource)} />
+                        </td>
+                      </tr>
+                    );
+                  })}
 
                   {filteredAvailability.length === 0 && (
                     <tr>
@@ -602,14 +750,11 @@ export default function ResourceOptimization() {
                   <option value="">Choose an event (optional)</option>
 
                   {events.map((event, index) => {
-                    const id = event.id || event._id;
+                    const id = getId(event);
 
                     return (
                       <option key={id || index} value={id}>
-                        {event.name ||
-                          event.title ||
-                          event.event_name ||
-                          "Untitled event"}
+                        {getEventName(event)}
                       </option>
                     );
                   })}
@@ -677,9 +822,9 @@ export default function ResourceOptimization() {
                         key={item.resource_id || index}
                       >
                         <StatusPill status="Available" />
-                        <h5>{item.resource_name}</h5>
-                        <small>{item.resource_type}</small>
-                        <p>{item.reason}</p>
+                        <h5>{item.resource_name || "Unnamed resource"}</h5>
+                        <small>{item.resource_type || "Other"}</small>
+                        {item.reason && <p>{item.reason}</p>}
                       </article>
                     ))}
                   </div>
@@ -694,13 +839,13 @@ export default function ResourceOptimization() {
                 ) : (
                   <div className="ro-card-grid">
                     {venueRecommendations.map((venue, index) => (
-                      <article className="ro-card" key={venue.id || index}>
+                      <article className="ro-card" key={getId(venue) || index}>
                         <StatusPill status="Available" />
-                        <h5>{venue.name}</h5>
+                        <h5>{venue.name || "Unnamed venue"}</h5>
                         <small>
                           Capacity: {venue.capacity ?? "Not specified"}
                         </small>
-                        <p>{venue.reason}</p>
+                        {venue.reason && <p>{venue.reason}</p>}
                       </article>
                     ))}
                   </div>
@@ -720,6 +865,7 @@ export default function ResourceOptimization() {
                   range.
                 </p>
               </div>
+
               <span className="ro-count">
                 {failed.conflicts ? "—" : allConflicts.length}
               </span>
@@ -740,7 +886,7 @@ export default function ResourceOptimization() {
                   <article className="ro-card" key={`${conflict.label}-${index}`}>
                     <StatusPill status={conflict.label} />
                     <h5>{conflict.title}</h5>
-                    <p>{conflict.message}</p>
+                    {conflict.message && <p>{conflict.message}</p>}
                     <small>
                       {formatDateTime(conflict.overlap_start)} –{" "}
                       {formatDateTime(conflict.overlap_end)}

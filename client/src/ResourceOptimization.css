@@ -2,6 +2,7 @@
    EventSphere — Resource Optimization Page
    Theme: Matches the Events page
    Font: Inter / Segoe UI
+   Responsive: Desktop, tablet, and mobile
    ========================================================= */
 
 .ro-page {
@@ -12,6 +13,7 @@
   --ro-primary-dark: #1b705f;
   --ro-primary-soft: #eaf5ef;
   --ro-border: #e2e9e1;
+  --ro-white: #ffffff;
   --ro-shadow: 0 3px 15px rgba(24, 63, 54, 0.045);
   --ro-radius: 12px;
 
@@ -37,12 +39,29 @@
   font: inherit;
 }
 
+.ro-page button {
+  cursor: pointer;
+}
+
+.ro-page button:disabled {
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+
 /* ---------- Page heading ---------- */
 
 .ro-page-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 18px;
   margin-bottom: 20px;
-  padding-bottom: 18px;
+  padding: 0 0 18px;
   border-bottom: 1px solid var(--ro-border);
+}
+
+.ro-page-header > div {
+  min-width: 0;
 }
 
 .ro-eyebrow {
@@ -51,6 +70,7 @@
   font-size: 10px;
   font-weight: 800;
   letter-spacing: 1.3px;
+  text-transform: uppercase;
 }
 
 .ro-page-header h2 {
@@ -62,7 +82,7 @@
   line-height: 1.25;
 }
 
-.ro-subtitle {
+.ro-page-header > div > p:last-child {
   margin: 7px 0 0;
   color: var(--ro-muted);
   font-size: 12px;
@@ -75,17 +95,25 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  gap: 7px;
   min-height: 39px;
   padding: 8px 13px;
   border: 1px solid transparent;
   border-radius: 8px;
-  font-size: 12px !important;
-  font-weight: 700 !important;
-  cursor: pointer;
-  transition: background 160ms ease, border-color 160ms ease;
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1.3;
+  text-align: center;
+  white-space: nowrap;
+  transition:
+    background 160ms ease,
+    border-color 160ms ease,
+    color 160ms ease,
+    box-shadow 160ms ease;
 }
 
 .ro-primary-button {
+  flex-shrink: 0;
   border-color: var(--ro-primary);
   background: var(--ro-primary);
   color: #ffffff;
@@ -95,6 +123,7 @@
 .ro-primary-button:hover:not(:disabled) {
   border-color: var(--ro-primary-dark);
   background: var(--ro-primary-dark);
+  box-shadow: 0 5px 12px rgba(37, 135, 115, 0.18);
 }
 
 .ro-secondary-button {
@@ -109,12 +138,9 @@
   color: var(--ro-primary-dark);
 }
 
-.ro-page button:disabled {
-  cursor: not-allowed;
-  opacity: 0.6;
-}
-
-.ro-page button:focus-visible {
+.ro-page button:focus-visible,
+.ro-page input:focus-visible,
+.ro-page select:focus-visible {
   outline: 3px solid rgba(37, 135, 115, 0.2);
   outline-offset: 2px;
 }
@@ -135,6 +161,14 @@
   color: var(--ro-ink);
   font-size: 12px;
   font-weight: 400;
+  transition:
+    border-color 150ms ease,
+    box-shadow 150ms ease,
+    background 150ms ease;
+}
+
+.ro-page input::placeholder {
+  color: #9aaba4;
 }
 
 .ro-page input:focus,
@@ -173,17 +207,22 @@
   overflow-wrap: anywhere;
 }
 
-.ro-alert button {
+.ro-alert > span {
+  flex: 1;
+  min-width: 0;
+}
+
+.ro-alert > button {
   flex-shrink: 0;
   width: 24px;
   height: 24px;
   padding: 0;
   border: 0;
+  border-radius: 6px;
   background: transparent;
   color: inherit;
   font-size: 19px;
   line-height: 1;
-  cursor: pointer;
 }
 
 .ro-form + .ro-alert {
@@ -198,7 +237,7 @@
   margin-bottom: 17px;
   border: 1px solid var(--ro-border);
   border-radius: var(--ro-radius);
-  background: #ffffff;
+  background: var(--ro-white);
   box-shadow: var(--ro-shadow);
 }
 
@@ -236,6 +275,10 @@
   margin-bottom: 14px;
 }
 
+.ro-panel-heading > div {
+  min-width: 0;
+}
+
 .ro-panel-heading h3 {
   margin: 0;
   color: var(--ro-ink-dark);
@@ -249,10 +292,6 @@
   font-size: 11px;
 }
 
-.ro-page input.ro-search {
-  width: min(260px, 100%);
-}
-
 .ro-count {
   flex-shrink: 0;
   padding: 5px 10px;
@@ -261,6 +300,18 @@
   color: var(--ro-primary-dark);
   font-size: 12px;
   font-weight: 700;
+}
+
+/* ---------- Filters ---------- */
+
+.ro-filters {
+  display: grid;
+  grid-template-columns: minmax(180px, 1fr) minmax(130px, 180px) minmax(
+      130px,
+      180px
+    );
+  gap: 10px;
+  margin-bottom: 12px;
 }
 
 /* ---------- Cards ---------- */
@@ -275,6 +326,7 @@
 .ro-card-grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
+  align-items: stretch;
   gap: 14px;
 }
 
@@ -286,7 +338,7 @@
   padding: 15px;
   border: 1px solid var(--ro-border);
   border-radius: var(--ro-radius);
-  background: #ffffff;
+  background: var(--ro-white);
   box-shadow: var(--ro-shadow);
   overflow-wrap: anywhere;
   transition:
@@ -325,12 +377,20 @@
   color: var(--ro-ink-dark);
   font-size: 14px;
   font-weight: 750;
+  line-height: 1.45;
 }
 
 .ro-card p {
-  margin: 8px 0;
+  margin: 8px 0 0;
   color: var(--ro-ink);
   font-size: 11px;
+}
+
+.ro-card > small + p {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid #edf1ec;
+  width: 100%;
 }
 
 /* ---------- Chart and unused list ---------- */
@@ -381,10 +441,13 @@
   display: block;
   color: var(--ro-ink);
   font-size: 12px;
+  font-weight: 650;
 }
 
 .ro-details p > strong {
   flex-shrink: 0;
+  color: var(--ro-ink);
+  font-weight: 650;
 }
 
 /* ---------- Table ---------- */
@@ -420,6 +483,11 @@
   font-size: 11px;
 }
 
+.ro-table td strong {
+  color: var(--ro-ink-dark);
+  font-weight: 650;
+}
+
 .ro-table tbody tr:hover {
   background: #fbfcfa;
 }
@@ -431,7 +499,7 @@
 }
 
 .ro-util > span {
-  min-width: 42px;
+  min-width: 46px;
   font-weight: 650;
 }
 
@@ -449,15 +517,28 @@
   background: var(--ro-primary);
 }
 
+.ro-util-warning {
+  background: #d9962b;
+}
+
+.ro-util-danger {
+  background: #c85a54;
+}
+
 /* ---------- Status pills ---------- */
 
 .ro-status {
   display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: fit-content;
+  max-width: 100%;
   padding: 4px 8px;
   border: 1px solid transparent;
   border-radius: 20px;
   font-size: 10px;
   font-weight: 750;
+  line-height: 1.35;
   white-space: nowrap;
 }
 
@@ -510,19 +591,17 @@
 /* ---------- Empty, success and note ---------- */
 
 .ro-empty {
+  display: flex;
+  min-height: 120px;
+  align-items: center;
+  justify-content: center;
   padding: 28px 18px;
   border: 1px dashed #cddbd1;
   border-radius: var(--ro-radius);
+  background: rgba(255, 255, 255, 0.8);
   color: var(--ro-muted);
   font-size: 12px;
   text-align: center;
-}
-
-.ro-loading {
-  display: grid;
-  min-height: 180px;
-  place-items: center;
-  background: rgba(255, 255, 255, 0.8);
 }
 
 .ro-empty-cell {
@@ -556,7 +635,7 @@
   line-height: 1.65;
 }
 
-/* ---------- Responsive ---------- */
+/* ---------- Tablet ---------- */
 
 @media (max-width: 1100px) {
   .ro-stat-grid,
@@ -564,20 +643,53 @@
   .ro-form {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
+
+  .ro-page-header {
+    margin-bottom: 17px;
+  }
 }
 
 @media (max-width: 900px) {
   .ro-content-grid {
     grid-template-columns: minmax(0, 1fr);
   }
+
+  .ro-filters {
+    grid-template-columns: minmax(0, 1fr) minmax(130px, 170px);
+  }
+
+  .ro-filters input {
+    grid-column: 1 / -1;
+  }
 }
 
+/* ---------- Mobile ---------- */
+
 @media (max-width: 600px) {
+  .ro-page-header {
+    padding-bottom: 15px;
+  }
+
+  .ro-page-header h2 {
+    font-size: 24px;
+  }
+
   .ro-toolbar,
   .ro-stat-grid,
   .ro-card-grid,
-  .ro-form {
+  .ro-form,
+  .ro-filters {
     grid-template-columns: minmax(0, 1fr);
+  }
+
+  .ro-toolbar {
+    gap: 9px;
+    padding: 10px;
+  }
+
+  .ro-toolbar > button,
+  .ro-form > button {
+    width: 100%;
   }
 
   .ro-panel {
@@ -588,13 +700,27 @@
     flex-wrap: wrap;
   }
 
-  .ro-page input.ro-search {
-    width: 100%;
+  .ro-card {
+    padding: 14px;
   }
 }
 
+/* ---------- Small mobile ---------- */
+
+@media (max-width: 360px) {
+  .ro-page-header h2 {
+    font-size: 21px;
+  }
+}
+
+/* ---------- Reduced motion ---------- */
+
 @media (prefers-reduced-motion: reduce) {
-  .ro-page * {
+  .ro-page *,
+  .ro-page *::before,
+  .ro-page *::after {
+    scroll-behavior: auto !important;
+    animation-duration: 0.01ms !important;
     transition-duration: 0.01ms !important;
   }
 }
