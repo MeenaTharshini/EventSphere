@@ -6,7 +6,10 @@
 // =========================================================
 
 const API_BASE_URL = (
-  import.meta.env.VITE_API_URL || "https://event-sphere-i5hb.onrender.com/api"||"http://127.0.0.1:8000/api"
+  import.meta.env.VITE_API_URL ||
+  (import.meta.env.DEV
+    ? "http://127.0.0.1:8000/api"
+    : "https://event-sphere-i5hb.onrender.com/api")
 ).replace(/\/+$/, "");
 
 // =========================================================
@@ -62,24 +65,29 @@ export async function apiRequest(endpoint, options = {}) {
   const headers = new Headers(options.headers || {});
   const token = getAuthToken();
 
-  // Public authentication endpoints.
-  // These must not receive an old/stale Authorization token.
+  // Public authentication endpoints must not receive
+  // an old or stale Authorization token.
   const isPublicAuthRequest = [
     "/auth/login",
     "/auth/admin/login",
     "/auth/register",
   ].includes(normalizedEndpoint);
 
-  // Set JSON content type when a request has a body.
+  const isFormData =
+    typeof FormData !== "undefined" &&
+    options.body instanceof FormData;
+
+  // Set JSON content type only for non-FormData bodies.
   if (
     options.body !== undefined &&
     options.body !== null &&
+    !isFormData &&
     !headers.has("Content-Type")
   ) {
     headers.set("Content-Type", "application/json");
   }
 
-  // Attach authentication token only to protected requests.
+  // Attach authentication token to protected requests.
   if (
     token &&
     !isPublicAuthRequest &&
@@ -88,12 +96,36 @@ export async function apiRequest(endpoint, options = {}) {
     headers.set("Authorization", `Bearer ${token}`);
   }
 
-  const { timeoutMs = 10000, ...fetchOptions } = options;
+  const {
+    timeoutMs = 30000,
+    signal: externalSignal,
+    ...fetchOptions
+  } = options;
+
   const controller = new AbortController();
 
+  let timedOut = false;
+
   const timeoutId = setTimeout(() => {
+    timedOut = true;
     controller.abort();
   }, timeoutMs);
+
+  const abortFromExternalSignal = () => {
+    controller.abort();
+  };
+
+  if (externalSignal) {
+    if (externalSignal.aborted) {
+      controller.abort();
+    } else {
+      externalSignal.addEventListener(
+        "abort",
+        abortFromExternalSignal,
+        { once: true }
+      );
+    }
+  }
 
   try {
     const response = await fetch(url, {
@@ -133,9 +165,11 @@ export async function apiRequest(endpoint, options = {}) {
       ) {
         logoutUser();
 
-        window.dispatchEvent(
-          new Event("auth:logout")
-        );
+        if (typeof window !== "undefined") {
+          window.dispatchEvent(
+            new Event("auth:logout")
+          );
+        }
       }
 
       throw new Error(message);
@@ -144,10 +178,14 @@ export async function apiRequest(endpoint, options = {}) {
     return data;
   } catch (error) {
     if (error.name === "AbortError") {
-  throw new Error(
-    `Request timed out after ${timeoutMs / 1000} seconds. Check the FastAPI server and backend connection.`
-  );
-}
+      if (timedOut) {
+        throw new Error(
+          `Request timed out after ${timeoutMs / 1000} seconds. Check the FastAPI server and backend connection.`
+        );
+      }
+
+      throw error;
+    }
 
     if (error instanceof TypeError) {
       throw new Error(
@@ -160,6 +198,13 @@ export async function apiRequest(endpoint, options = {}) {
     throw error;
   } finally {
     clearTimeout(timeoutId);
+
+    if (externalSignal) {
+      externalSignal.removeEventListener(
+        "abort",
+        abortFromExternalSignal
+      );
+    }
   }
 }
 
@@ -227,8 +272,6 @@ export async function loginAdmin(credentials) {
     );
   }
 
-  // Store Admin credentials using the same
-  // authentication storage as normal users.
   localStorage.setItem("token", data.token);
 
   localStorage.setItem(
@@ -275,9 +318,7 @@ export function logoutUser() {
 export async function getMyAssignedEvents() {
   const response = await apiRequest(
     "/vendors/events/assigned",
-    {
-      method: "GET",
-    }
+    { method: "GET" }
   );
 
   if (Array.isArray(response)) {
@@ -334,9 +375,7 @@ export function updateEvent(id, event) {
 export function deleteEvent(id) {
   return apiRequest(
     `/events/${encodeURIComponent(id)}`,
-    {
-      method: "DELETE",
-    }
+    { method: "DELETE" }
   );
 }
 
@@ -379,9 +418,7 @@ export function updateVenue(id, venue) {
 export function deleteVenue(id) {
   return apiRequest(
     `/venues/${encodeURIComponent(id)}`,
-    {
-      method: "DELETE",
-    }
+    { method: "DELETE" }
   );
 }
 
@@ -424,9 +461,7 @@ export function updateResource(id, resource) {
 export function deleteResource(id) {
   return apiRequest(
     `/resources/${encodeURIComponent(id)}`,
-    {
-      method: "DELETE",
-    }
+    { method: "DELETE" }
   );
 }
 
@@ -467,9 +502,7 @@ export function registerAttendee(attendee) {
 export async function getMyRegistrations() {
   const response = await apiRequest(
     "/attendees/my-registrations",
-    {
-      method: "GET",
-    }
+    { method: "GET" }
   );
 
   if (Array.isArray(response)) {
@@ -502,9 +535,7 @@ export async function getMyTickets() {
 export async function getTicket(ticketId) {
   return apiRequest(
     `/tickets/${encodeURIComponent(ticketId)}`,
-    {
-      method: "GET",
-    }
+    { method: "GET" }
   );
 }
 
@@ -512,9 +543,7 @@ export async function getTicket(ticketId) {
 export async function verifyTicket(ticketId) {
   return apiRequest(
     `/tickets/verify/${encodeURIComponent(ticketId)}`,
-    {
-      method: "GET",
-    }
+    { method: "GET" }
   );
 }
 
@@ -522,9 +551,7 @@ export async function verifyTicket(ticketId) {
 export async function checkInTicket(ticketId) {
   return apiRequest(
     `/tickets/${encodeURIComponent(ticketId)}/check-in`,
-    {
-      method: "POST",
-    }
+    { method: "POST" }
   );
 }
 
@@ -532,9 +559,7 @@ export async function checkInTicket(ticketId) {
 export async function cancelTicket(ticketId) {
   return apiRequest(
     `/tickets/${encodeURIComponent(ticketId)}/cancel`,
-    {
-      method: "PATCH",
-    }
+    { method: "PATCH" }
   );
 }
 
@@ -548,9 +573,7 @@ export function unregisterAttendee(registrationId) {
     `/attendees/registrations/${encodeURIComponent(
       registrationId
     )}`,
-    {
-      method: "DELETE",
-    }
+    { method: "DELETE" }
   );
 }
 
@@ -609,9 +632,7 @@ export function getApprovedVendors(params = {}) {
 
   return apiRequest(
     `/vendors/${queryString ? `?${queryString}` : ""}`,
-    {
-      method: "GET",
-    }
+    { method: "GET" }
   );
 }
 
@@ -619,9 +640,7 @@ export function getApprovedVendors(params = {}) {
 export function getVendorDetails(vendorId) {
   return apiRequest(
     `/vendors/${encodeURIComponent(vendorId)}`,
-    {
-      method: "GET",
-    }
+    { method: "GET" }
   );
 }
 
@@ -651,14 +670,11 @@ export function getVendors(params = {}) {
     `/vendors/admin/applications${
       queryString ? `?${queryString}` : ""
     }`,
-    {
-      method: "GET",
-    }
+    { method: "GET" }
   );
 }
 
 // PUT /api/vendors/admin/{vendor_id}/approval
-// Approve a vendor application.
 export function approveVendor(vendorId) {
   return apiRequest(
     `/vendors/admin/${encodeURIComponent(vendorId)}/approval`,
@@ -672,7 +688,6 @@ export function approveVendor(vendorId) {
 }
 
 // PUT /api/vendors/admin/{vendor_id}/approval
-// Reject a vendor application.
 export function rejectVendor(vendorId) {
   return apiRequest(
     `/vendors/admin/${encodeURIComponent(vendorId)}/approval`,
@@ -745,6 +760,14 @@ export function updateSponsorship(id, data) {
   );
 }
 
+// DELETE /api/sponsorships/{id}
+export function deleteSponsorship(id) {
+  return apiRequest(
+    `/sponsorships/${encodeURIComponent(id)}`,
+    { method: "DELETE" }
+  );
+}
+
 // =========================================================
 // NOTIFICATIONS
 // =========================================================
@@ -753,8 +776,11 @@ export function getNotifications(params = {}) {
   const query = new URLSearchParams();
 
   if (params.unread_only !== undefined) {
-  query.set("unread_only", String(params.unread_only));
-}
+    query.set(
+      "unread_only",
+      String(params.unread_only)
+    );
+  }
 
   if (params.limit !== undefined) {
     query.set("limit", String(params.limit));
@@ -795,19 +821,9 @@ export function deleteNotification(notificationId) {
   );
 }
 
-// DELETE /api/sponsorships/{id}
-export function deleteSponsorship(id) {
-  return apiRequest(
-    `/sponsorships/${encodeURIComponent(id)}`,
-    {
-      method: "DELETE",
-    }
-  );
-}
-
-/* =========================================================
-   RESOURCE OPTIMIZATION
-========================================================= */
+// =========================================================
+// RESOURCE OPTIMIZATION
+// =========================================================
 
 export function getResourceOptimizationOverview() {
   return apiRequest("/resource-optimization/overview");
@@ -863,18 +879,27 @@ export function getResourceRecommendations(payload) {
     body: JSON.stringify(payload),
   });
 }
-export const getAttendanceForecast = (months = 6) => {
-  return apiRequest(
-    `/forecasting/attendance?months=${encodeURIComponent(months)}`
-  );
-};
 
-/* =========================================================
-   TESTING & PERFORMANCE
-========================================================= */
+// =========================================================
+// FORECASTING
+// =========================================================
+
+export function getAttendanceForecast(months = 6) {
+  const safeMonths = Math.min(
+    24,
+    Math.max(1, Number(months) || 6)
+  );
+
+  return apiRequest(
+    `/forecasting/attendance?months=${safeMonths}`
+  );
+}
+
+// =========================================================
+// TESTING & PERFORMANCE
+// =========================================================
 
 // GET /api/testing/health
-// Checks whether the Testing API is available.
 export function getTestingHealth() {
   return apiRequest("/testing/health", {
     method: "GET",
@@ -882,7 +907,6 @@ export function getTestingHealth() {
 }
 
 // GET /api/testing/database
-// Checks MongoDB connectivity.
 export function runDatabaseTest() {
   return apiRequest("/testing/database", {
     method: "GET",
@@ -890,7 +914,6 @@ export function runDatabaseTest() {
 }
 
 // GET /api/testing/performance
-// Runs one performance measurement.
 export function runPerformanceTest() {
   return apiRequest("/testing/performance", {
     method: "GET",
@@ -898,7 +921,6 @@ export function runPerformanceTest() {
 }
 
 // GET /api/testing/performance/batch?iterations=5
-// Runs multiple performance measurements.
 export function runBatchPerformanceTest(iterations = 5) {
   const safeIterations = Math.min(
     20,
@@ -907,27 +929,24 @@ export function runBatchPerformanceTest(iterations = 5) {
 
   return apiRequest(
     `/testing/performance/batch?iterations=${safeIterations}`,
-    {
-      method: "GET",
-    }
+    { method: "GET" }
   );
 }
 
 // GET /api/testing/history?limit=20
-// Retrieves previously saved testing results.
 export function getTestingHistory(limit = 20) {
   const safeLimit = Math.min(
     100,
     Math.max(1, Number(limit) || 20)
   );
 
-  return apiRequest(`/testing/history?limit=${safeLimit}`, {
-    method: "GET",
-  });
+  return apiRequest(
+    `/testing/history?limit=${safeLimit}`,
+    { method: "GET" }
+  );
 }
 
 // GET /api/testing/summary
-// Retrieves the testing summary from the backend.
 export function getTestingSummary() {
   return apiRequest("/testing/summary", {
     method: "GET",
@@ -935,17 +954,13 @@ export function getTestingSummary() {
 }
 
 // GET /api/testing/load-readiness
-// Checks dataset readiness for future load testing.
-// This does NOT perform an actual load test.
 export function getLoadReadiness() {
   return apiRequest("/testing/load-readiness", {
     method: "GET",
   });
 }
 
-
 // POST /api/testing/run-suite
-// Runs the complete read-only Milestone 4 Day 5 automated suite.
 export function runTestingSuite() {
   return apiRequest("/testing/run-suite", {
     method: "POST",

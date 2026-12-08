@@ -47,13 +47,17 @@ function getId(item) {
 }
 
 function normalizeStatus(status) {
-  const value = String(status || "Pending").trim().toLowerCase();
+  const value = String(status || "Pending")
+    .trim()
+    .toLowerCase();
 
   return value.charAt(0).toUpperCase() + value.slice(1);
 }
 
 function statusClass(status) {
-  return normalizeStatus(status).toLowerCase().replace(/\s+/g, "-");
+  return normalizeStatus(status)
+    .toLowerCase()
+    .replace(/\s+/g, "-");
 }
 
 function formatDate(value) {
@@ -70,6 +74,14 @@ function formatDate(value) {
     month: "short",
     year: "numeric",
   }).format(parsed);
+}
+
+function getTimestamp(value) {
+  if (!value) return 0;
+
+  const timestamp = new Date(value).getTime();
+
+  return Number.isFinite(timestamp) ? timestamp : 0;
 }
 
 function getErrorMessage(error) {
@@ -113,24 +125,24 @@ function getReview(expense) {
 function getExpensesArray(response) {
   if (Array.isArray(response)) return response;
 
-  if (Array.isArray(response?.approvals)) {
-    return response.approvals;
-  }
-
   if (Array.isArray(response?.expenses)) {
     return response.expenses;
   }
 
-  if (Array.isArray(response?.data)) {
-    return response.data;
+  if (Array.isArray(response?.approvals)) {
+    return response.approvals;
+  }
+
+  if (Array.isArray(response?.data?.expenses)) {
+    return response.data.expenses;
   }
 
   if (Array.isArray(response?.data?.approvals)) {
     return response.data.approvals;
   }
 
-  if (Array.isArray(response?.data?.expenses)) {
-    return response.data.expenses;
+  if (Array.isArray(response?.data)) {
+    return response.data;
   }
 
   if (Array.isArray(response?.results)) {
@@ -141,14 +153,31 @@ function getExpensesArray(response) {
 }
 
 function getUpdatedExpense(response) {
-  if (!response) return null;
+  if (!response || typeof response !== "object") {
+    return null;
+  }
 
-  return (
-    response?.expense ||
-    response?.data?.expense ||
-    response?.data ||
-    null
-  );
+  const candidate =
+    response.expense ||
+    response.data?.expense ||
+    response.data;
+
+  if (!candidate || typeof candidate !== "object") {
+    return null;
+  }
+
+  // Avoid merging response metadata such as
+  // { success: true, message: "Approved" }
+  // into an expense record.
+  if (
+    !getId(candidate) &&
+    !candidate.status &&
+    !candidate.approval
+  ) {
+    return null;
+  }
+
+  return candidate;
 }
 
 /* -------------------- Approvals Component -------------------- */
@@ -164,7 +193,10 @@ export default function Approvals({ user }) {
     .trim()
     .toLowerCase();
 
-  const isAdmin = ["admin", "administrator"].includes(role);
+  const isAdmin = [
+    "admin",
+    "administrator",
+  ].includes(role);
 
   const [expenses, setExpenses] = useState([]);
   const [selectedId, setSelectedId] = useState("");
@@ -182,8 +214,13 @@ export default function Approvals({ user }) {
   /* -------------------- Load Approvals --------------------
      GET /api/budgets/approvals
 
-     This endpoint is already implemented in budgets.py.
-     It returns expense requests across events for admins.
+     The backend should return:
+     {
+       success: true,
+       expenses: [...],
+       count: number,
+       pending_count: number
+     }
   ---------------------------------------------------------- */
 
   const loadApprovals = useCallback(async (isRefresh = false) => {
@@ -197,7 +234,13 @@ export default function Approvals({ user }) {
     setSuccess("");
 
     try {
-      const response = await apiRequest("/budgets/approvals");
+      const response = await apiRequest(
+        "/budgets/approvals",
+        {
+          method: "GET",
+          timeoutMs: 45000,
+        }
+      );
 
       const records = getExpensesArray(response);
 
@@ -209,13 +252,13 @@ export default function Approvals({ user }) {
         }));
 
       validExpenses.sort((a, b) => {
-        const dateA = new Date(
-          a.created_at || a.expense_date || 0
-        ).getTime();
+        const dateA = getTimestamp(
+          a.created_at || a.expense_date
+        );
 
-        const dateB = new Date(
-          b.created_at || b.expense_date || 0
-        ).getTime();
+        const dateB = getTimestamp(
+          b.created_at || b.expense_date
+        );
 
         return dateB - dateA;
       });
@@ -225,21 +268,26 @@ export default function Approvals({ user }) {
       setSelectedId((currentId) => {
         if (
           currentId &&
-          validExpenses.some((item) => getId(item) === currentId)
+          validExpenses.some(
+            (item) => getId(item) === currentId
+          )
         ) {
           return currentId;
         }
 
         const firstPending = validExpenses.find(
-          (item) => normalizeStatus(item.status) === "Pending"
+          (item) =>
+            normalizeStatus(item.status) === "Pending"
         );
 
-        return getId(firstPending || validExpenses[0]) || "";
+        return getId(
+          firstPending || validExpenses[0]
+        );
       });
     } catch (err) {
+      // Do not clear previously loaded records when
+      // a refresh fails. This avoids misleading zero metrics.
       setError(getErrorMessage(err));
-      setExpenses([]);
-      setSelectedId("");
     } finally {
       setLoading(false);
       setRefreshing(false);
@@ -259,7 +307,8 @@ export default function Approvals({ user }) {
   const counts = useMemo(() => {
     const countBy = (status) =>
       expenses.filter(
-        (item) => normalizeStatus(item.status) === status
+        (item) =>
+          normalizeStatus(item.status) === status
       ).length;
 
     return {
@@ -274,10 +323,12 @@ export default function Approvals({ user }) {
   const pendingAmount = useMemo(() => {
     return expenses
       .filter(
-        (item) => normalizeStatus(item.status) === "Pending"
+        (item) =>
+          normalizeStatus(item.status) === "Pending"
       )
       .reduce(
-        (total, item) => total + (Number(item.amount) || 0),
+        (total, item) =>
+          total + (Number(item.amount) || 0),
         0
       );
   }, [expenses]);
@@ -291,7 +342,8 @@ export default function Approvals({ user }) {
       const status = normalizeStatus(expense.status);
 
       const matchesStatus =
-        statusFilter === "All" || status === statusFilter;
+        statusFilter === "All" ||
+        status === statusFilter;
 
       const searchable = [
         expense.description,
@@ -328,11 +380,10 @@ export default function Approvals({ user }) {
   }, [filteredExpenses, selectedId]);
 
   useEffect(() => {
-    if (
-      selectedExpense &&
-      getId(selectedExpense) !== selectedId
-    ) {
-      setSelectedId(getId(selectedExpense));
+    const nextId = getId(selectedExpense);
+
+    if (nextId && nextId !== selectedId) {
+      setSelectedId(nextId);
     }
   }, [selectedExpense, selectedId]);
 
@@ -342,12 +393,15 @@ export default function Approvals({ user }) {
     (id, updatedExpense, fallback = {}) => {
       setExpenses((current) =>
         current.map((item) => {
-          if (getId(item) !== id) return item;
+          if (getId(item) !== id) {
+            return item;
+          }
 
           return {
             ...item,
             ...fallback,
             ...(updatedExpense || {}),
+            id: getId(item),
           };
         })
       );
@@ -383,6 +437,7 @@ export default function Approvals({ user }) {
         `/budgets/expenses/${encodeURIComponent(id)}/approve`,
         {
           method: "POST",
+          timeoutMs: 45000,
         }
       );
 
@@ -455,6 +510,7 @@ export default function Approvals({ user }) {
           body: JSON.stringify({
             reason: cleanReason,
           }),
+          timeoutMs: 45000,
         }
       );
 
@@ -706,7 +762,9 @@ export default function Approvals({ user }) {
             >
               {STATUSES.map((status) => (
                 <option key={status} value={status}>
-                  {status === "All" ? "All statuses" : status}
+                  {status === "All"
+                    ? "All statuses"
+                    : status}
                 </option>
               ))}
             </select>
@@ -740,6 +798,14 @@ export default function Approvals({ user }) {
                     Clear filters
                   </button>
                 )}
+
+                {!error &&
+                  !search &&
+                  statusFilter === "All" && (
+                    <span>
+                      There are currently no expense requests.
+                    </span>
+                  )}
               </div>
             ) : (
               filteredExpenses.map((expense) => {

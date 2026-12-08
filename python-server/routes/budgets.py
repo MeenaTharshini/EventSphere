@@ -1425,7 +1425,6 @@ def add_expense(
             detail="Expense was saved but could not be retrieved.",
         )
 
-    # Notify administrators about the new pending expense.
     notify_admins_new_expense(
         request=request,
         expense=created_expense,
@@ -1523,7 +1522,10 @@ def update_expense(
     update_document["updated_at"] = datetime.now(timezone.utc)
 
     get_expenses_collection(request).update_one(
-        {"_id": existing["_id"]},
+        {
+            "_id": existing["_id"],
+            "status": "Pending",
+        },
         {
             "$set": update_document
         },
@@ -1532,6 +1534,21 @@ def update_expense(
     updated = get_expenses_collection(request).find_one(
         {"_id": existing["_id"]}
     )
+
+    if not updated:
+        raise HTTPException(
+            status_code=404,
+            detail="Expense could not be retrieved after updating.",
+        )
+
+    if updated.get("status") != "Pending":
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                "This expense was reviewed while you were editing it. "
+                "Refresh the page before making further changes."
+            ),
+        )
 
     return {
         "success": True,
@@ -1563,7 +1580,7 @@ def approve_expense(
 
     if existing.get("status") != "Pending":
         raise HTTPException(
-            status_code=400,
+            status_code=409,
             detail="Only pending expenses can be approved.",
         )
 
@@ -1583,8 +1600,11 @@ def approve_expense(
         "rejection_reason": None,
     }
 
-    get_expenses_collection(request).update_one(
-        {"_id": existing["_id"]},
+    update_result = get_expenses_collection(request).update_one(
+        {
+            "_id": existing["_id"],
+            "status": "Pending",
+        },
         {
             "$set": {
                 "status": "Approved",
@@ -1593,6 +1613,15 @@ def approve_expense(
             }
         },
     )
+
+    if update_result.modified_count != 1:
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                "This expense has already been reviewed. "
+                "Refresh the approvals list."
+            ),
+        )
 
     updated = get_expenses_collection(request).find_one(
         {"_id": existing["_id"]}
@@ -1604,7 +1633,6 @@ def approve_expense(
             detail="Expense approval could not be retrieved.",
         )
 
-    # Notify the original requester.
     notify_expense_requester(
         request=request,
         expense=updated,
@@ -1643,7 +1671,7 @@ def reject_expense(
 
     if existing.get("status") != "Pending":
         raise HTTPException(
-            status_code=400,
+            status_code=409,
             detail="Only pending expenses can be rejected.",
         )
 
@@ -1663,8 +1691,11 @@ def reject_expense(
         "rejection_reason": data.reason,
     }
 
-    get_expenses_collection(request).update_one(
-        {"_id": existing["_id"]},
+    update_result = get_expenses_collection(request).update_one(
+        {
+            "_id": existing["_id"],
+            "status": "Pending",
+        },
         {
             "$set": {
                 "status": "Rejected",
@@ -1673,6 +1704,15 @@ def reject_expense(
             }
         },
     )
+
+    if update_result.modified_count != 1:
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                "This expense has already been reviewed. "
+                "Refresh the approvals list."
+            ),
+        )
 
     updated = get_expenses_collection(request).find_one(
         {"_id": existing["_id"]}
@@ -1684,7 +1724,6 @@ def reject_expense(
             detail="Expense rejection could not be retrieved.",
         )
 
-    # Notify requester with the administrator's rejection reason.
     notify_expense_requester(
         request=request,
         expense=updated,
@@ -1750,13 +1789,17 @@ def delete_expense(
         {
             "_id": existing["_id"],
             "event_id": event_id,
+            "status": "Pending",
         }
     )
 
     if result.deleted_count == 0:
         raise HTTPException(
-            status_code=404,
-            detail="Expense not found or already deleted.",
+            status_code=409,
+            detail=(
+                "Expense not found, already deleted, "
+                "or already reviewed."
+            ),
         )
 
     return {
@@ -1785,18 +1828,54 @@ def get_expense_approvals(
     expenses_collection = get_expenses_collection(request)
     events_collection = get_events_collection(request)
 
-    # Total number of pending approvals, independent of
-    # how many expenses are returned in the response.
     pending_count = expenses_collection.count_documents({
         "status": "Pending"
     })
 
-    expenses = expenses_collection.find(
-        {}
-    ).sort(
-        "created_at",
-        -1,
+    # Load the expenses once. The frontend currently expects
+    # the complete list for its filters and overview metrics.
+    expenses = list(
+        expenses_collection.find({}).sort(
+            "created_at",
+            -1,
+        )
     )
+
+    # Collect valid event ObjectIds before querying events.
+    event_object_ids = set()
+
+    for expense in expenses:
+        event_id = str(
+            expense.get("event_id", "")
+        )
+
+        if ObjectId.is_valid(event_id):
+            event_object_ids.add(
+                ObjectId(event_id)
+            )
+
+    # Fetch all related events in one query instead of
+    # performing one database query for every expense.
+    events_by_id = {}
+
+    if event_object_ids:
+        events = events_collection.find(
+            {
+                "_id": {
+                    "$in": list(event_object_ids)
+                }
+            },
+            {
+                "name": 1,
+                "title": 1,
+                "event_name": 1,
+                "event_date": 1,
+                "date": 1,
+            },
+        )
+
+        for event in events:
+            events_by_id[str(event["_id"])] = event
 
     result = []
 
@@ -1807,19 +1886,7 @@ def get_expense_approvals(
             expense.get("event_id", "")
         )
 
-        event = None
-
-        if ObjectId.is_valid(event_id):
-            event = events_collection.find_one(
-                {"_id": ObjectId(event_id)},
-                {
-                    "name": 1,
-                    "title": 1,
-                    "event_name": 1,
-                    "event_date": 1,
-                    "date": 1,
-                },
-            )
+        event = events_by_id.get(event_id)
 
         if event:
             item["event_name"] = (
@@ -1829,10 +1896,14 @@ def get_expense_approvals(
                 or "Untitled event"
             )
 
-            item["event_date"] = str(
+            event_date = (
                 event.get("event_date")
                 or event.get("date")
                 or ""
+            )
+
+            item["event_date"] = serialize_value(
+                event_date
             )
 
         else:
