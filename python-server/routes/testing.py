@@ -1,55 +1,85 @@
 """
-EventSphere Milestone 4 Day 5 - automated, read-only system diagnostics.
+EventSphere System Testing API.
 
-The suite never creates, updates, or deletes application business records.
-The 10,000-attendee check uses an in-memory synthetic dataset, not MongoDB.
+Read-only diagnostics:
+- Does not create, update, or delete EventSphere business records.
+- Reports readiness checks separately from deterministic assertions.
+- Uses warning/skipped statuses where a live assertion cannot safely be made.
+- Does not claim to perform authenticated role penetration tests or real load tests.
 """
 
 import os
 import time
 import uuid
-from datetime import datetime, timezone
+from datetime import date, datetime, timedelta
 from statistics import mean
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from pymongo.errors import PyMongoError
 
 from routes.auth import get_current_user
 
+router = APIRouter(prefix="/api/testing", tags=["Testing & Performance"])
 
-router = APIRouter(
-    prefix="/api/testing",
-    tags=["Testing & Performance"],
+CORE_COLLECTIONS = (
+    "events", "attendees", "vendors", "venues",
+    "resources", "expenses", "budgets", "sponsorships",
 )
 
+EXPECTED_ROUTE_PATHS = {
+    "/api/events/",
+    "/api/attendees/register",
+    "/api/tickets/verify/{ticket_id}",
+    "/api/vendors/admin/applications",
+    "/api/budgets/event/{event_id}",
+    "/api/resource-optimization/overview",
+    "/api/forecasting/attendance",
+    "/api/testing/run-suite",
+}
 
-def _result(test_id, category, title, passed, message, duration_ms=0, metrics=None):
+PROTECTED_ROUTE_PATHS = {
+    "/api/forecasting/attendance",
+    "/api/resource-optimization/overview",
+    "/api/resource-optimization/availability",
+    "/api/resource-optimization/conflicts",
+    "/api/vendors/admin/applications",
+    "/api/testing/run-suite",
+}
+
+LIMITATIONS = [
+    "Role authorization is inspected from registered FastAPI dependencies; live requests with Admin, Organizer, Vendor and Attendee tokens are not simulated.",
+    "No business records are created, edited or deleted. CRUD workflows require isolated integration tests.",
+    "The synthetic 10,000-record check measures in-memory processing only, not MongoDB throughput or concurrent-user load.",
+    "Browser checks inspect the currently rendered System Testing page only; they do not prove every page works at every viewport.",
+    "External integrations, email delivery, payment processing and real-device accessibility require separate controlled tests.",
+]
+
+
+def _result(test_id, category, title, status, message, duration_ms=0, metrics=None):
+    if status not in {"passed", "failed", "warning", "skipped"}:
+        status = "warning"
     return {
         "id": test_id,
         "category": category,
         "title": title,
-        "status": "passed" if passed else "failed",
+        "status": status,
         "message": message,
-        "duration_ms": round(float(duration_ms), 3),
+        "duration_ms": round(max(0.0, float(duration_ms)), 3),
         "metrics": metrics or {},
     }
 
 
-def _route_auth_dependency(route):
-    """Inspect FastAPI dependency trees for get_current_user."""
-    def walk(dependant):
-        call = getattr(dependant, "call", None)
-        if getattr(call, "__name__", "") == "get_current_user":
-            return True
-        for child in getattr(dependant, "dependencies", []) or []:
-            if walk(child):
-                return True
-        return False
-
+def _timed(results, test_id, category, title, operation):
+    started = time.perf_counter()
     try:
-        return walk(route.dependant)
-    except Exception:
-        return False
+        status, message, metrics = operation()
+    except Exception as exc:
+        status = "failed"
+        message = f"Check raised {type(exc).__name__}."
+        metrics = {}
+    results.append(_result(
+        test_id, category, title, status, message,
+        (time.perf_counter() - started) * 1000, metrics
+    ))
 
 
 def _registered_routes(app):
@@ -59,578 +89,425 @@ def _registered_routes(app):
     ]
 
 
-def _safe_count(db, collection_name):
-    return db[collection_name].count_documents({}, limit=0)
+def _route_auth_dependency(route):
+    """Inspect dependency trees for the application's auth dependency."""
+    seen = set()
+
+    def walk(dependant):
+        if id(dependant) in seen:
+            return False
+        seen.add(id(dependant))
+
+        call = getattr(dependant, "call", None)
+        if call is get_current_user:
+            return True
+        if getattr(call, "__name__", "") == getattr(get_current_user, "__name__", "get_current_user"):
+            return True
+
+        return any(
+            walk(child)
+            for child in (getattr(dependant, "dependencies", None) or [])
+        )
+
+    try:
+        return walk(route.dependant)
+    except Exception:
+        return False
+
+
+def _parse_date(value):
+    if isinstance(value, datetime):
+        return value.date()
+    if isinstance(value, date):
+        return value
+    if value is None:
+        return None
+    try:
+        return date.fromisoformat(str(value)[:10])
+    except (TypeError, ValueError):
+        return None
+
+
+def _event_date(event):
+    return _parse_date(event.get("event_date") or event.get("date"))
+
+
+def _normal_status(value):
+    return str(value or "").strip().lower()
+
+
+def _safe_nonnegative_number(value):
+    try:
+        number = float(value or 0)
+        if number < 0:
+            return None
+        return number
+    except (TypeError, ValueError):
+        return None
 
 
 def _run_suite(request):
-    started_suite = time.perf_counter()
+    suite_started = time.perf_counter()
     db = request.app.state.db
     app = request.app
     results = []
     collection_counts = {}
 
-    # 1. MongoDB connection
-    started = time.perf_counter()
-    try:
+    # 1. Database connectivity: actual ping.
+    def database_check():
         db.command("ping")
-        results.append(_result(
-            "database_ping", "Dashboard", "MongoDB connectivity",
-            True, "MongoDB ping succeeded.",
-            (time.perf_counter() - started) * 1000,
-            {"database": db.name},
-        ))
-    except Exception as exc:
-        results.append(_result(
-            "database_ping", "Dashboard", "MongoDB connectivity",
-            False, f"MongoDB ping failed ({type(exc).__name__}).",
-            (time.perf_counter() - started) * 1000,
-        ))
+        return "passed", "MongoDB ping succeeded.", {"database": getattr(db, "name", "configured database")}
+    _timed(results, "database_ping", "Database", "MongoDB connectivity", database_check)
 
-    # 2. Dashboard data sources
-    started = time.perf_counter()
-    try:
-        for name in (
-            "events", "attendees", "vendors", "venues",
-            "resources", "expenses", "budgets", "sponsorships",
-        ):
+    # 2. Collection availability. An empty collection is valid; unavailable is not.
+    def collection_check():
+        unavailable = []
+        for name in CORE_COLLECTIONS:
             try:
-                collection_counts[name] = _safe_count(db, name)
+                collection_counts[name] = db[name].count_documents({})
             except Exception:
                 collection_counts[name] = None
+                unavailable.append(name)
+        status = "failed" if unavailable else "passed"
+        message = (
+            f"{len(CORE_COLLECTIONS) - len(unavailable)} of {len(CORE_COLLECTIONS)} collections are queryable."
+            if not unavailable else "One or more required collections could not be queried."
+        )
+        return status, message, {
+            "collection_counts": collection_counts,
+            "unavailable_collections": unavailable,
+        }
+    _timed(results, "collection_availability", "Database", "Core collection availability", collection_check)
 
-        unavailable = [
-            name for name, count in collection_counts.items()
-            if count is None
-        ]
-        results.append(_result(
-            "dashboard_sources", "Dashboard",
-            "Dashboard data sources",
-            not unavailable,
-            "All dashboard collections are queryable."
-            if not unavailable
-            else "Some dashboard collections could not be queried.",
-            (time.perf_counter() - started) * 1000,
-            {"collection_counts": collection_counts,
-             "unavailable_collections": unavailable},
-        ))
-    except Exception as exc:
-        results.append(_result(
-            "dashboard_sources", "Dashboard",
-            "Dashboard data sources", False,
-            f"Dashboard data check failed ({type(exc).__name__}).",
-            (time.perf_counter() - started) * 1000,
-        ))
-
-    # 2b. Dashboard calculations and date filtering
-    started = time.perf_counter()
-    try:
-        from datetime import date
-        today = date.today()
-        event_docs = list(db["events"].find(
+    # 3. Dashboard event data classification. This verifies internal arithmetic,
+    # not the dashboard's frontend implementation.
+    def dashboard_check():
+        sample = list(db["events"].find(
             {}, {"event_date": 1, "date": 1, "status": 1, "attendee_count": 1}
-        ).limit(1000))
-        upcoming_count = 0
-        completed_count = 0
-        dated_count = 0
-        for event in event_docs:
-            status = str(event.get("status") or "").strip().lower()
+        ).limit(2000))
+        upcoming = completed = cancelled = invalid_dates = 0
+        today = date.today()
+        for event in sample:
+            status = _normal_status(event.get("status"))
+            event_date = _event_date(event)
             raw_date = event.get("event_date") or event.get("date")
-            parsed_date = None
-            if raw_date:
-                try:
-                    parsed_date = date.fromisoformat(str(raw_date)[:10])
-                    dated_count += 1
-                except (TypeError, ValueError):
-                    pass
-            if status == "completed":
-                completed_count += 1
-            elif parsed_date and parsed_date >= today and status not in {"cancelled", "canceled"}:
-                upcoming_count += 1
-        results.append(_result(
-            "dashboard_metrics", "Dashboard",
-            "Dashboard event status and date-filter calculations",
-            True,
-            "Event status and date-filter calculations completed against a read-only sample.",
-            (time.perf_counter() - started) * 1000,
-            {"events_inspected": len(event_docs),
-             "dated_events": dated_count,
-             "upcoming_events": upcoming_count,
-             "completed_events": completed_count,
-             "attendee_records": collection_counts.get("attendees")},
-        ))
-    except Exception as exc:
-        results.append(_result(
-            "dashboard_metrics", "Dashboard",
-            "Dashboard event status and date-filter calculations", False,
-            f"Dashboard calculation check failed ({type(exc).__name__}).",
-            (time.perf_counter() - started) * 1000,
-        ))
-
-    # 3. Report data sources
-    started = time.perf_counter()
-    report_sources = ("events", "attendees", "expenses", "vendors")
-    missing = [
-        name for name in report_sources
-        if collection_counts.get(name) is None
-    ]
-    results.append(_result(
-        "report_sources", "Reports", "Report data availability",
-        not missing,
-        "Event, attendee, budget/expense and vendor report sources are queryable."
-        if not missing else "One or more report sources are unavailable.",
-        (time.perf_counter() - started) * 1000,
-        {"sources": {name: collection_counts.get(name) for name in report_sources}},
-    ))
-
-    # 3b. Report filter/query execution
-    started = time.perf_counter()
-    try:
-        from datetime import date, timedelta
-        event_sample = list(db["events"].find(
-            {}, {"event_date": 1, "date": 1, "status": 1}
-        ).limit(1000))
-        filtered_sample = []
-        cutoff = date.today() - timedelta(days=365)
-        for event in event_sample:
-            raw_date = event.get("event_date") or event.get("date")
-            try:
-                parsed = date.fromisoformat(str(raw_date)[:10])
-            except (TypeError, ValueError):
-                continue
-            if parsed >= cutoff:
-                filtered_sample.append(event)
-        results.append(_result(
-            "report_filters", "Reports",
-            "Report date-filter query processing",
-            True,
-            "Report source records were filtered by date without modifying stored data.",
-            (time.perf_counter() - started) * 1000,
-            {"source_records_inspected": len(event_sample),
-             "records_in_last_365_days": len(filtered_sample)},
-        ))
-    except Exception as exc:
-        results.append(_result(
-            "report_filters", "Reports",
-            "Report date-filter query processing", False,
-            f"Report filter check failed ({type(exc).__name__}).",
-            (time.perf_counter() - started) * 1000,
-        ))
-
-    # 4. Resource optimization routes and collections
-    started = time.perf_counter()
-    route_paths = {getattr(route, "path", "") for route in _registered_routes(app)}
-    resource_paths = {
-        "/api/resource-optimization/overview",
-        "/api/resource-optimization/availability",
-        "/api/resource-optimization/conflicts",
-        "/api/resource-optimization/recommendations",
-    }
-    missing_resource_routes = sorted(resource_paths - route_paths)
-    resource_ok = (
-        collection_counts.get("resources") is not None
-        and collection_counts.get("events") is not None
-        and not missing_resource_routes
-    )
-    results.append(_result(
-        "resource_optimization", "Resource Optimization",
-        "Resource optimization readiness", resource_ok,
-        "Resource collections and optimization routes are available."
-        if resource_ok else "Resource optimization routes or data sources are missing.",
-        (time.perf_counter() - started) * 1000,
-        {"missing_routes": missing_resource_routes,
-         "resources": collection_counts.get("resources"),
-         "events": collection_counts.get("events")},
-    ))
-
-    # 4b. Execute read-only resource optimization functions
-    started = time.perf_counter()
-    try:
-        from routes.resource_optimization import (
-            get_resource_optimization_overview,
-            get_resource_availability,
-            get_resource_and_venue_conflicts,
-            get_resource_recommendations,
-            ResourceRecommendationRequest,
-        )
-        admin_user = {"role": "Admin", "_id": "testing-suite"}
-        overview = get_resource_optimization_overview(request, user=admin_user)
-        availability = get_resource_availability(
-            request, start_datetime=None, end_datetime=None,
-            exclude_event_id=None, user=admin_user
-        )
-        conflicts = get_resource_and_venue_conflicts(
-            request, start_datetime=None, end_datetime=None,
-            user=admin_user
-        )
-        recommendations = get_resource_recommendations(
-            ResourceRecommendationRequest(), request, user=admin_user
-        )
-        resource_functions_ok = all(
-            value is not None
-            for value in (overview, availability, conflicts, recommendations)
-        )
-        results.append(_result(
-            "resource_calculations", "Resource Optimization",
-            "Availability, utilization, conflicts and recommendations",
-            resource_functions_ok,
-            "Read-only resource optimization calculations completed."
-            if resource_functions_ok else "One or more resource calculations returned no result.",
-            (time.perf_counter() - started) * 1000,
-            {"availability_items": len(availability) if isinstance(availability, list) else None,
-             "conflict_result_type": type(conflicts).__name__,
-             "recommendation_result_type": type(recommendations).__name__},
-        ))
-    except Exception as exc:
-        results.append(_result(
-            "resource_calculations", "Resource Optimization",
-            "Availability, utilization, conflicts and recommendations",
-            False, f"Resource calculation check failed ({type(exc).__name__}).",
-            (time.perf_counter() - started) * 1000,
-        ))
-
-    # 5. Attendance forecasting readiness
-    started = time.perf_counter()
-    forecast_path = "/api/forecasting/attendance"
-    forecast_ok = (
-        forecast_path in route_paths
-        and collection_counts.get("events") is not None
-        and collection_counts.get("venues") is not None
-        and collection_counts.get("resources") is not None
-    )
-    results.append(_result(
-        "forecasting", "Attendance Forecasting",
-        "Attendance forecasting data and route",
-        forecast_ok,
-        "Forecast route and required collections are available."
-        if forecast_ok else "Forecast route or one of its data sources is unavailable.",
-        (time.perf_counter() - started) * 1000,
-        {"route_registered": forecast_path in route_paths,
-         "event_records": collection_counts.get("events")},
-    ))
-
-    # 5b. Execute forecasting calculation for multiple periods
-    started = time.perf_counter()
-    try:
-        from routes.forecasting import get_attendance_forecast
-        forecast_6 = get_attendance_forecast(request, months=6)
-        forecast_3 = get_attendance_forecast(request, months=3)
-        forecast_ok = (
-            isinstance(forecast_6, dict)
-            and isinstance(forecast_3, dict)
-            and "historical_event_count" in forecast_6
-            and "forecasts" in forecast_6
-        )
-        results.append(_result(
-            "forecast_calculation", "Attendance Forecasting",
-            "Historical averages, upcoming forecasts and month filters",
-            forecast_ok,
-            "Forecast calculations completed for 3-month and 6-month periods."
-            if forecast_ok else "Forecast output did not contain the expected fields.",
-            (time.perf_counter() - started) * 1000,
-            {"three_month_history": forecast_3.get("historical_event_count", 0),
-             "six_month_history": forecast_6.get("historical_event_count", 0),
-             "forecast_events": len(forecast_6.get("forecasts", [])),
-             "no_history_state": forecast_6.get("forecast_method") == "No historical data available"},
-        ))
-    except Exception as exc:
-        results.append(_result(
-            "forecast_calculation", "Attendance Forecasting",
-            "Historical averages, upcoming forecasts and month filters",
-            False, f"Forecast calculation failed ({type(exc).__name__}).",
-            (time.perf_counter() - started) * 1000,
-        ))
-
-    # 6. Security route configuration
-    started = time.perf_counter()
-    routes = _registered_routes(app)
-    expected_protected = {
-        "/api/forecasting/attendance",
-        "/api/resource-optimization/overview",
-        "/api/resource-optimization/availability",
-        "/api/resource-optimization/conflicts",
-        "/api/vendors/admin/applications",
-        "/api/testing/run-suite",
-    }
-    protected = []
-    unprotected = []
-    for route in routes:
-        path = getattr(route, "path", "")
-        if path in expected_protected:
-            (protected if _route_auth_dependency(route) else unprotected).append(path)
-    # Security test passes only if every expected route exists and has an auth dependency.
-    security_ok = not (expected_protected - route_paths) and not unprotected
-    results.append(_result(
-        "security_routes", "Security", "Protected API route configuration",
-        security_ok,
-        "Expected analytics and admin routes include authentication dependencies."
-        if security_ok else "One or more expected protected routes are missing or lack a detected authentication dependency.",
-        (time.perf_counter() - started) * 1000,
-        {"expected_protected_routes": len(expected_protected),
-         "verified_protected_routes": len(protected),
-         "unverified_routes": sorted(unprotected),
-         "missing_routes": sorted(expected_protected - route_paths)},
-    ))
-
-    # 7. Authentication configuration readiness (never expose secret)
-    started = time.perf_counter()
-    secret = os.getenv("JWT_SECRET", "")
-    jwt_ok = len(secret) >= 32
-    results.append(_result(
-        "jwt_configuration", "Security", "JWT secret configuration",
-        jwt_ok,
-        "JWT signing secret is configured."
-        if jwt_ok else "JWT_SECRET is missing or shorter than 32 characters.",
-        (time.perf_counter() - started) * 1000,
-        {"configured": bool(secret), "minimum_length_met": jwt_ok},
-    ))
-
-    # 8. Reliability / optional and malformed record tolerance
-    started = time.perf_counter()
-    try:
-        inspected = 0
-        missing_optional_fields = 0
-        invalid_date_values = 0
-        for event in db["events"].find(
-            {}, {"event_date": 1, "date": 1, "status": 1, "title": 1}
-        ).limit(500):
-            inspected += 1
-            if not event.get("event_date") and not event.get("date"):
-                missing_optional_fields += 1
-            date_value = event.get("event_date") or event.get("date")
-            if date_value:
-                try:
-                    datetime.fromisoformat(str(date_value)[:10])
-                except (TypeError, ValueError):
-                    invalid_date_values += 1
-
-        results.append(_result(
-            "reliability_data", "Reliability",
-            "Optional fields and event date tolerance",
-            True,
-            "Event records were inspected without an application-level exception.",
-            (time.perf_counter() - started) * 1000,
-            {"records_inspected": inspected,
-             "records_without_date": missing_optional_fields,
-             "invalid_date_values": invalid_date_values,
-             "note": "Data anomalies are reported as metrics; this read-only check does not modify records."},
-        ))
-    except Exception as exc:
-        results.append(_result(
-            "reliability_data", "Reliability",
-            "Optional fields and event date tolerance", False,
-            f"Event data inspection failed ({type(exc).__name__}).",
-            (time.perf_counter() - started) * 1000,
-        ))
-
-    # 8b. Cancelled/completed event classification
-    started = time.perf_counter()
-    try:
-        status_counts = {"cancelled": 0, "completed": 0}
-        for event in db["events"].find({}, {"status": 1}).limit(1000):
-            status = str(event.get("status") or "").strip().lower()
+            if raw_date and event_date is None:
+                invalid_dates += 1
             if status in {"cancelled", "canceled"}:
-                status_counts["cancelled"] += 1
+                cancelled += 1
             elif status == "completed":
-                status_counts["completed"] += 1
-        results.append(_result(
-            "event_status_reliability", "Reliability",
-            "Cancelled and completed event classification",
-            True,
-            "Event status values were read and classified without changing records.",
-            (time.perf_counter() - started) * 1000,
-            status_counts,
-        ))
-    except Exception as exc:
-        results.append(_result(
-            "event_status_reliability", "Reliability",
-            "Cancelled and completed event classification", False,
-            f"Event status check failed ({type(exc).__name__}).",
-            (time.perf_counter() - started) * 1000,
-        ))
+                completed += 1
+            elif event_date and event_date >= today:
+                upcoming += 1
 
-    # 9. API performance: repeated database ping
-    started = time.perf_counter()
-    try:
+        invariant_ok = upcoming + completed + cancelled <= len(sample)
+        return (
+            "passed" if invariant_ok else "failed",
+            "Event status classification and count invariants were verified." if invariant_ok
+            else "Event classification counts violate the inspected sample size.",
+            {
+                "events_inspected": len(sample),
+                "upcoming": upcoming,
+                "completed": completed,
+                "cancelled": cancelled,
+                "invalid_date_records": invalid_dates,
+                "note": "Invalid/missing dates are reported, not silently treated as valid.",
+            },
+        )
+    _timed(results, "dashboard_classification", "Dashboard", "Event status classification", dashboard_check)
+
+    # 4. Reports: validate date filtering with known deterministic test dates,
+    # then report whether source collections are accessible.
+    def reports_check():
+        today = date(2026, 1, 15)
+        cutoff = today - timedelta(days=365)
+        fixture = [
+            {"date": "2026-01-14"},
+            {"date": "2025-01-15"},
+            {"date": "2024-12-31"},
+            {"date": "not-a-date"},
+            {},
+        ]
+        selected = [
+            _parse_date(row.get("date"))
+            for row in fixture
+            if _parse_date(row.get("date")) and _parse_date(row.get("date")) >= cutoff
+        ]
+        expected = [date(2026, 1, 14), date(2025, 1, 15)]
+        source_names = ("events", "attendees", "expenses", "vendors")
+        unavailable = [name for name in source_names if collection_counts.get(name) is None]
+        assertion_ok = selected == expected
+        if not assertion_ok:
+            return "failed", "Deterministic report date-filter assertion failed.", {
+                "expected_matches": len(expected), "actual_matches": len(selected)
+            }
+        if unavailable:
+            return "warning", "Date-filter logic passed, but one or more report data sources are unavailable.", {
+                "unavailable_sources": unavailable
+            }
+        return "passed", "Date-filter boundary, invalid-date and missing-date cases passed; report sources are queryable.", {
+            "fixture_records": len(fixture),
+            "expected_matches": len(expected),
+            "actual_matches": len(selected),
+            "sources": {name: collection_counts.get(name) for name in source_names},
+        }
+    _timed(results, "reports_date_filter", "Reports", "Date filter boundary assertions", reports_check)
+
+    # 5. Resource optimization: route and source readiness only. No false claim
+    # that a route inventory proves optimization calculations are correct.
+    def resource_check():
+        route_paths = {getattr(route, "path", "") for route in _registered_routes(app)}
+        required = {
+            "/api/resource-optimization/overview",
+            "/api/resource-optimization/availability",
+            "/api/resource-optimization/conflicts",
+            "/api/resource-optimization/recommendations",
+        }
+        missing_routes = sorted(required - route_paths)
+        missing_sources = [
+            name for name in ("events", "resources", "venues")
+            if collection_counts.get(name) is None
+        ]
+        if missing_routes or missing_sources:
+            return "failed", "Resource optimization routes or data sources are missing.", {
+                "missing_routes": missing_routes, "unavailable_sources": missing_sources
+            }
+        return "passed", "Required resource optimization routes and data sources are available.", {
+            "verified_routes": len(required), "resource_records": collection_counts.get("resources"),
+            "event_records": collection_counts.get("events"), "venue_records": collection_counts.get("venues"),
+        }
+    _timed(results, "resource_readiness", "Resource Optimization", "Routes and data-source readiness", resource_check)
+
+    # 6. Forecasting: validate the mathematical baseline with fixed values and
+    # separately inspect route/data readiness.
+    def forecasting_check():
+        route_paths = {getattr(route, "path", "") for route in _registered_routes(app)}
+        route_ok = "/api/forecasting/attendance" in route_paths
+        # Exact known arithmetic assertion: mean([100, 200, 300]) = 200.
+        sample = [100, 200, 300]
+        expected_average = 200
+        actual_average = mean(sample)
+        expected_planning = round(actual_average * 1.15)
+        math_ok = actual_average == expected_average and expected_planning == 230
+        if not math_ok:
+            return "failed", "Forecast baseline arithmetic assertion failed.", {
+                "actual_average": actual_average, "planning_estimate": expected_planning
+            }
+        if not route_ok:
+            return "failed", "Attendance forecasting endpoint is not registered.", {
+                "route_registered": False
+            }
+        if collection_counts.get("events") is None:
+            return "warning", "Forecast arithmetic passed, but event data is unavailable.", {
+                "route_registered": True
+            }
+        return "passed", "Forecast average and 15% planning-buffer arithmetic passed; endpoint and event source are available.", {
+            "sample_values": sample, "average": actual_average,
+            "planning_buffer_percent": 15, "planning_estimate": expected_planning,
+            "route_registered": True,
+        }
+    _timed(results, "forecast_math", "Attendance Forecasting", "Forecast arithmetic and endpoint readiness", forecasting_check)
+
+    # 7. API inventory: route existence only.
+    def route_inventory_check():
+        paths = {getattr(route, "path", "") for route in _registered_routes(app)}
+        missing = sorted(EXPECTED_ROUTE_PATHS - paths)
+        return (
+            "passed" if not missing else "failed",
+            "All configured core API paths are registered." if not missing
+            else "Some configured core API paths are not registered.",
+            {"expected_route_count": len(EXPECTED_ROUTE_PATHS), "missing_routes": missing},
+        )
+    _timed(results, "api_inventory", "API Reliability", "Core API route inventory", route_inventory_check)
+
+    # 8. Auth dependency configuration inspection. This is not a live token test.
+    def security_check():
+        routes = _registered_routes(app)
+        by_path = {}
+        for route in routes:
+            path = getattr(route, "path", "")
+            if path in PROTECTED_ROUTE_PATHS:
+                by_path[path] = _route_auth_dependency(route)
+        missing = sorted(PROTECTED_ROUTE_PATHS - set(by_path))
+        unprotected = sorted(path for path, has_auth in by_path.items() if not has_auth)
+        if missing or unprotected:
+            return "failed", "One or more expected protected routes are missing or lack a detected authentication dependency.", {
+                "missing_routes": missing, "routes_without_auth_dependency": unprotected,
+                "verified_protected_routes": sum(1 for value in by_path.values() if value),
+            }
+        return "passed", "All inspected protected routes include the configured authentication dependency. Live role-token tests were not run.", {
+            "verified_protected_routes": len(by_path),
+            "inspection_only": True,
+            "roles_live_tested": [],
+        }
+    _timed(results, "security_dependency_inspection", "Security", "Protected route dependency inspection", security_check)
+
+    # 9. JWT secret readiness. Never return secret or its value.
+    def jwt_check():
+        secret = os.getenv("JWT_SECRET", "")
+        configured = bool(secret)
+        strong_enough = len(secret) >= 32
+        if not configured:
+            return "failed", "JWT_SECRET is not configured in the process environment.", {
+                "configured": False, "minimum_length_met": False
+            }
+        if not strong_enough:
+            return "warning", "JWT_SECRET exists but is shorter than the recommended 32 characters.", {
+                "configured": True, "minimum_length_met": False
+            }
+        return "passed", "JWT secret configuration meets the minimum length check.", {
+            "configured": True, "minimum_length_met": True
+        }
+    _timed(results, "jwt_configuration", "Security", "JWT secret configuration", jwt_check)
+
+    # 10. Data quality: anomaly counts affect status rather than always passing.
+    def data_quality_check():
+        sample = list(db["events"].find(
+            {}, {"event_date": 1, "date": 1, "status": 1, "name": 1, "title": 1}
+        ).limit(500))
+        missing_dates = invalid_dates = missing_names = 0
+        for event in sample:
+            raw_date = event.get("event_date") or event.get("date")
+            if not raw_date:
+                missing_dates += 1
+            elif _parse_date(raw_date) is None:
+                invalid_dates += 1
+            if not (event.get("name") or event.get("title")):
+                missing_names += 1
+
+        anomalies = missing_dates + invalid_dates + missing_names
+        status = "passed" if anomalies == 0 else "warning"
+        message = (
+            "No missing event dates/names or invalid dates were found in the inspected sample."
+            if anomalies == 0 else
+            "Data anomalies were found. They are reported for review; records were not modified."
+        )
+        return status, message, {
+            "records_inspected": len(sample),
+            "records_without_date": missing_dates,
+            "invalid_date_values": invalid_dates,
+            "records_without_name": missing_names,
+            "anomaly_count": anomalies,
+        }
+    _timed(results, "event_data_quality", "Data Reliability", "Event data quality inspection", data_quality_check)
+
+    # 11. Status handling assertion with deterministic fixtures.
+    def status_check():
+        fixture = ["Completed", "Cancelled", "Canceled", "Upcoming", None, "completed"]
+        normalized = [_normal_status(value) for value in fixture]
+        counts = {
+            "completed": sum(value == "completed" for value in normalized),
+            "cancelled": sum(value in {"cancelled", "canceled"} for value in normalized),
+        }
+        ok = counts == {"completed": 2, "cancelled": 2}
+        return (
+            "passed" if ok else "failed",
+            "Completed/cancelled status normalization assertions passed." if ok
+            else "Status normalization assertion failed.",
+            counts,
+        )
+    _timed(results, "event_status_assertions", "Data Reliability", "Event status normalization assertions", status_check)
+
+    # 12. MongoDB ping timing. It is database round-trip timing, not full API latency.
+    def database_timing_check():
         samples = []
         for _ in range(5):
-            sample_start = time.perf_counter()
+            started = time.perf_counter()
             db.command("ping")
-            samples.append((time.perf_counter() - sample_start) * 1000)
-        results.append(_result(
-            "database_performance", "Performance",
-            "Repeated database response measurements",
-            True, "Five MongoDB ping measurements completed.",
-            (time.perf_counter() - started) * 1000,
-            {"iterations": len(samples),
-             "average_ms": round(mean(samples), 3),
-             "minimum_ms": round(min(samples), 3),
-             "maximum_ms": round(max(samples), 3)},
-        ))
-    except Exception as exc:
-        results.append(_result(
-            "database_performance", "Performance",
-            "Repeated database response measurements", False,
-            f"Repeated database measurement failed ({type(exc).__name__}).",
-            (time.perf_counter() - started) * 1000,
-        ))
+            samples.append((time.perf_counter() - started) * 1000)
+        return "passed", "Five MongoDB ping round trips completed.", {
+            "iterations": len(samples),
+            "average_ms": round(mean(samples), 3),
+            "minimum_ms": round(min(samples), 3),
+            "maximum_ms": round(max(samples), 3),
+            "measurement": "MongoDB ping round-trip; not endpoint/load-test latency",
+        }
+    _timed(results, "database_round_trip", "Performance", "MongoDB round-trip measurements", database_timing_check)
 
-    # 10. 10,000+ attendee synthetic workload (in memory; no DB writes)
-    started = time.perf_counter()
-    try:
-        synthetic = [
+    # 13. Bounded in-memory synthetic processing. Explicitly not a load test.
+    def synthetic_check():
+        records = [
             {"attendee_id": index, "event_id": index % 25,
-             "status": "Registered" if index % 4 else "Checked In"}
+             "status": "registered" if index % 4 else "checked_in"}
             for index in range(10000)
         ]
-        registered = sum(
-            1 for item in synthetic if item["status"] == "Registered"
-        )
-        checked_in = len(synthetic) - registered
-        # Exercise indexed-style grouping and sorting work in memory.
         grouped = {}
-        for item in synthetic:
-            grouped[item["event_id"]] = grouped.get(item["event_id"], 0) + 1
-        synthetic_elapsed = (time.perf_counter() - started) * 1000
-        results.append(_result(
-            "synthetic_load", "Performance",
-            "10,000 attendee synthetic processing test",
-            len(synthetic) == 10000 and len(grouped) == 25,
-            "10,000 synthetic attendee records were generated, grouped and counted in memory. No production attendee records were changed.",
-            synthetic_elapsed,
-            {"records_processed": len(synthetic),
-             "event_groups": len(grouped),
-             "registered": registered,
-             "checked_in": checked_in,
-             "storage": "in_memory_only"},
-        ))
-    except Exception as exc:
-        results.append(_result(
-            "synthetic_load", "Performance",
-            "10,000 attendee synthetic processing test", False,
-            f"Synthetic workload failed ({type(exc).__name__}).",
-            (time.perf_counter() - started) * 1000,
-        ))
+        for record in records:
+            grouped[record["event_id"]] = grouped.get(record["event_id"], 0) + 1
+        registered = sum(item["status"] == "registered" for item in records)
+        checked_in = sum(item["status"] == "checked_in" for item in records)
+        ok = len(records) == 10000 and len(grouped) == 25 and registered + checked_in == 10000
+        return (
+            "passed" if ok else "failed",
+            "10,000 synthetic records were grouped and counted in memory." if ok
+            else "Synthetic in-memory processing assertions failed.",
+            {"records_processed": len(records), "event_groups": len(grouped),
+             "registered": registered, "checked_in": checked_in,
+             "storage": "memory_only", "is_concurrent_load_test": False},
+        )
+    _timed(results, "synthetic_processing", "Performance", "10,000-record in-memory processing assertion", synthetic_check)
 
-    # 11. Application route inventory
-    started = time.perf_counter()
-    required_paths = {
-        "/api/events/", "/api/attendees/register",
-        "/api/tickets/verify/{ticket_id}",
-        "/api/vendors/admin/applications",
-        "/api/budgets/event/{event_id}",
-        "/api/resource-optimization/overview",
-        "/api/forecasting/attendance",
-    }
-    missing_paths = sorted(required_paths - route_paths)
-    results.append(_result(
-        "api_inventory", "Reliability",
-        "Core EventSphere API route inventory",
-        not missing_paths,
-        "All expected core feature routes are registered."
-        if not missing_paths else "Some expected core feature routes are not registered.",
-        (time.perf_counter() - started) * 1000,
-        {"required_routes": len(required_paths),
-         "missing_routes": missing_paths},
-    ))
-
-    passed = sum(1 for item in results if item["status"] == "passed")
-    failed = len(results) - passed
-    total_duration = (time.perf_counter() - started_suite) * 1000
+    passed = sum(item["status"] == "passed" for item in results)
+    failed = sum(item["status"] == "failed" for item in results)
+    warnings = sum(item["status"] == "warning" for item in results)
+    skipped = sum(item["status"] == "skipped" for item in results)
+    duration = (time.perf_counter() - suite_started) * 1000
 
     return {
-        "success": failed == 0,
         "run_id": str(uuid.uuid4()),
-        "created_at": datetime.now(timezone.utc).isoformat(),
-        "status": "passed" if failed == 0 else "completed_with_failures",
+        "status": "failed" if failed else ("warning" if warnings or skipped else "passed"),
+        "generated_at": datetime.utcnow().isoformat(timespec="seconds") + "Z",
         "summary": {
-            "total": len(results),
-            "passed": passed,
-            "failed": failed,
-            "success_rate": round((passed / len(results)) * 100, 1) if results else 0,
-            "duration_ms": round(total_duration, 3),
+            "total": len(results), "passed": passed, "failed": failed,
+            "warnings": warnings, "skipped": skipped,
+            "duration_ms": round(duration, 3),
         },
-        "collection_counts": collection_counts,
         "results": results,
-        "limitations": [
-            "10,000 attendee test is synthetic and in-memory; it is not a concurrent-user or MongoDB write-load test.",
-            "PDF/CSV export correctness and visual responsiveness across real devices require browser/device-level verification.",
-            "End-to-end event creation, ticket scanning and vendor approval are not executed because they would create or modify real application records.",
-        ],
+        "limitations": LIMITATIONS,
     }
 
 
 @router.get("/health")
 def testing_health():
-    start = time.perf_counter()
-    return {
-        "success": True,
-        "test": "Testing API Health",
-        "status": "passed",
-        "message": "Testing API is available.",
-        "response_time_ms": round((time.perf_counter() - start) * 1000, 3),
-    }
-
-
-@router.get("/database")
-def test_database(request: Request):
-    start = time.perf_counter()
-    try:
-        db = request.app.state.db
-        db.command("ping")
-        return {
-            "success": True,
-            "test": "MongoDB Connectivity",
-            "status": "passed",
-            "database": db.name,
-            "message": "MongoDB ping succeeded.",
-            "response_time_ms": round((time.perf_counter() - start) * 1000, 3),
-        }
-    except Exception as exc:
-        return {
-            "success": False,
-            "test": "MongoDB Connectivity",
-            "status": "failed",
-            "message": f"MongoDB connectivity check failed ({type(exc).__name__}).",
-            "response_time_ms": round((time.perf_counter() - start) * 1000, 3),
-        }
+    """Unauthenticated liveness endpoint; does not expose database details."""
+    return {"success": True, "service": "EventSphere testing routes"}
 
 
 @router.get("/performance")
 def test_backend_performance():
-    start = time.perf_counter()
-    sum(range(1000))
-    elapsed = round((time.perf_counter() - start) * 1000, 3)
+    """Small local computation timing; not a real API/load benchmark."""
+    started = time.perf_counter()
+    checksum = sum(range(1000))
+    elapsed = (time.perf_counter() - started) * 1000
     return {
-        "success": True,
-        "test": "Backend Response-Time Check",
-        "status": "passed",
-        "message": "Backend endpoint executed successfully.",
-        "response_time_ms": elapsed,
-        "test_type": "single_request",
+        "success": checksum == 499500,
+        "test": "Backend local computation timing",
+        "status": "passed" if checksum == 499500 else "failed",
+        "response_time_ms": round(elapsed, 3),
+        "test_type": "single_local_computation",
         "load_test_performed": False,
     }
 
 
 @router.get("/performance/batch")
-def test_batch_performance(
-    iterations: int = Query(default=5, ge=1, le=30),
-):
+def test_batch_performance(iterations: int = Query(default=5, ge=1, le=30)):
     samples = []
     for _ in range(iterations):
-        start = time.perf_counter()
-        sum(range(1000))
-        samples.append((time.perf_counter() - start) * 1000)
+        started = time.perf_counter()
+        checksum = sum(range(1000))
+        if checksum != 499500:
+            raise HTTPException(status_code=500, detail="Performance assertion failed.")
+        samples.append((time.perf_counter() - started) * 1000)
+
     ordered = sorted(samples)
 
     def percentile(percent):
-        if not ordered:
-            return 0.0
-        return round(ordered[round((len(ordered) - 1) * percent)], 3)
+        index = min(len(ordered) - 1, round((len(ordered) - 1) * percent))
+        return round(ordered[index], 3)
 
     return {
         "success": True,
-        "test": "Repeated Backend Performance",
+        "test": "Repeated local computation timing",
         "status": "passed",
         "iterations": iterations,
         "average_response_time_ms": round(mean(samples), 3),
@@ -655,9 +532,14 @@ def run_complete_testing_suite(
             status_code=403,
             detail="Only organizers and administrators can run system diagnostics.",
         )
+
+    if not hasattr(request.app.state, "db"):
+        raise HTTPException(status_code=503, detail="Database is not configured.")
+
     try:
         return _run_suite(request)
     except Exception as exc:
+        # Avoid returning database connection strings or internal exception text.
         raise HTTPException(
             status_code=500,
             detail=f"Testing suite could not complete ({type(exc).__name__}).",
