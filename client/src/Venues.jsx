@@ -1,14 +1,12 @@
-
 import { useCallback, useEffect, useMemo, useState } from "react";
-import {
-  getVenues,
-  createVenue,
-  updateVenue,
-  deleteVenue,
-} from "./api";
+
+import { getVenues, createVenue, updateVenue, deleteVenue } from "./api";
+
 import "./Venues.css";
 
-const emptyVenue = {
+/* -------------------- Constants -------------------- */
+
+const EMPTY_FORM = {
   name: "",
   address: "",
   city: "",
@@ -19,74 +17,102 @@ const emptyVenue = {
   cost_per_day: "0",
 };
 
-const formatMoney = (value) =>
-  new Intl.NumberFormat("en-IN", {
-    style: "currency",
-    currency: "INR",
-    maximumFractionDigits: 0,
-  }).format(Number(value) || 0);
+const TEXT_FIELDS = [
+  { name: "address", label: "Street address", maxLength: 250 },
+  { name: "city", label: "City", maxLength: 100 },
+  { name: "state", label: "State", maxLength: 100 },
+  { name: "country", label: "Country", maxLength: 100 },
+  { name: "postal_code", label: "PIN / Postal code", maxLength: 20 },
+];
 
-const formatNumber = (value) =>
-  (Number(value) || 0).toLocaleString("en-IN");
+/* -------------------- Helpers -------------------- */
 
-const getId = (venue) =>
-  venue?.id ?? venue?._id ?? venue?.venue_id ?? null;
-
-const getLocation = (venue) =>
-  [
-    venue?.city,
-    venue?.state,
-    venue?.country,
-  ]
-    .map((part) => String(part || "").trim())
-    .filter(Boolean)
-    .join(", ") ||
-  venue?.address ||
-  "Not specified";
-
-const isBooked = (venue) =>
-  String(venue?.availability || venue?.availability_status || "")
-    .trim()
-    .toLowerCase() === "booked";
-
-const getRecords = (data) => {
+function getRecords(data) {
   if (Array.isArray(data)) return data;
   if (Array.isArray(data?.venues)) return data.venues;
   if (Array.isArray(data?.items)) return data.items;
   if (Array.isArray(data?.data)) return data.data;
+  if (Array.isArray(data?.data?.venues)) return data.data.venues;
+  if (Array.isArray(data?.data?.items)) return data.data.items;
   return [];
-};
+}
+
+function getId(venue) {
+  const id = venue?.id ?? venue?._id ?? venue?.venue_id;
+
+  return id == null ? "" : String(id);
+}
+
+function getName(venue) {
+  return venue?.name || venue?.venue_name || "Unnamed venue";
+}
+
+function getLocation(venue) {
+  const parts = [venue?.city, venue?.state, venue?.country]
+    .map((part) => String(part || "").trim())
+    .filter(Boolean);
+
+  return parts.join(", ") || venue?.address || "Not specified";
+}
+
+function isBooked(venue) {
+  return (
+    String(venue?.availability || venue?.availability_status || "")
+      .trim()
+      .toLowerCase() === "booked"
+  );
+}
+
+function formatMoney(value) {
+  return new Intl.NumberFormat("en-IN", {
+    style: "currency",
+    currency: "INR",
+    maximumFractionDigits: 2,
+  }).format(Number(value) || 0);
+}
+
+function formatNumber(value) {
+  return (Number(value) || 0).toLocaleString("en-IN");
+}
+
+/* -------------------- Component -------------------- */
 
 export default function Venues({ user }) {
   const [venues, setVenues] = useState([]);
-  const [search, setSearch] = useState("");
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState("");
-  const [notice, setNotice] = useState("");
+  const [loadFailed, setLoadFailed] = useState(false);
   const [saving, setSaving] = useState(false);
   const [deletingId, setDeletingId] = useState(null);
+
+  const [error, setError] = useState("");
+  const [formError, setFormError] = useState("");
+  const [success, setSuccess] = useState("");
+
+  const [search, setSearch] = useState("");
+  const [availabilityFilter, setAvailabilityFilter] = useState("All");
+
   const [showForm, setShowForm] = useState(false);
   const [editingId, setEditingId] = useState(null);
-  const [form, setForm] = useState({ ...emptyVenue });
+  const [form, setForm] = useState({ ...EMPTY_FORM });
 
-  const userRole = String(
-    user?.role ?? user?.user?.role ?? ""
-  )
+  const role = String(user?.role ?? user?.user?.role ?? "")
     .trim()
     .toLowerCase();
 
-  const canManage = ["admin", "administrator", "organizer"].includes(
-    userRole
-  );
+  const canManage = ["admin", "administrator", "organizer"].includes(role);
+
+  /* -------------------- Load Data -------------------- */
 
   const loadVenues = useCallback(async () => {
     setLoading(true);
+    setLoadFailed(false);
     setError("");
 
     try {
       const data = await getVenues();
       setVenues(getRecords(data));
     } catch (err) {
+      setLoadFailed(true);
       setError(err?.message || "Unable to load venues.");
     } finally {
       setLoading(false);
@@ -97,114 +123,123 @@ export default function Venues({ user }) {
     loadVenues();
   }, [loadVenues]);
 
-  const filteredVenues = useMemo(() => {
+  /* -------------------- Derived Data -------------------- */
+
+  const visibleVenues = useMemo(() => {
     const query = search.trim().toLowerCase();
 
-    if (!query) return venues;
+    return venues.filter((venue) => {
+      const matchesSearch =
+        !query ||
+        [
+          getName(venue),
+          venue?.address,
+          venue?.city,
+          venue?.state,
+          venue?.country,
+          venue?.postal_code,
+        ].some((value) =>
+          String(value ?? "").toLowerCase().includes(query)
+        );
 
-    return venues.filter((venue) =>
-      [
-        venue?.name,
-        venue?.address,
-        venue?.city,
-        venue?.state,
-        venue?.country,
-        venue?.postal_code,
-      ].some((value) =>
-        String(value ?? "").toLowerCase().includes(query)
-      )
-    );
-  }, [venues, search]);
+      const status = isBooked(venue) ? "Booked" : "Available";
 
-  const totalCapacity = useMemo(
-    () =>
-      venues.reduce(
-        (total, venue) => total + (Number(venue?.capacity) || 0),
-        0
-      ),
-    [venues]
+      return (
+        matchesSearch &&
+        (availabilityFilter === "All" || availabilityFilter === status)
+      );
+    });
+  }, [venues, search, availabilityFilter]);
+
+  const bookedCount = venues.filter(isBooked).length;
+
+  const totalCapacity = venues.reduce(
+    (total, venue) => total + (Number(venue?.capacity) || 0),
+    0
   );
 
-  const bookedCount = useMemo(
-    () => venues.filter(isBooked).length,
-    [venues]
-  );
+  const stats = [
+    { label: "Total venues", value: venues.length },
+    { label: "Available venues", value: venues.length - bookedCount },
+    { label: "Booked venues", value: bookedCount },
+    { label: "Total capacity", value: totalCapacity },
+  ];
 
-  const availableCount = venues.length - bookedCount;
+  /* -------------------- Form Helpers -------------------- */
 
   function updateField(event) {
     const { name, value } = event.target;
 
-    setForm((previous) => ({
-      ...previous,
-      [name]: value,
-    }));
+    setForm((previous) => ({ ...previous, [name]: value }));
+    setFormError("");
   }
 
-  function openAddForm() {
+  function openCreateForm() {
     setEditingId(null);
-    setForm({ ...emptyVenue });
+    setForm({ ...EMPTY_FORM });
+    setFormError("");
     setError("");
-    setNotice("");
+    setSuccess("");
     setShowForm(true);
   }
 
   function openEditForm(venue) {
     const venueId = getId(venue);
 
-    if (venueId == null) {
+    if (!venueId) {
       setError("This venue has no valid ID and cannot be edited.");
       return;
     }
 
     setEditingId(venueId);
     setForm({
-      name: venue.name ?? "",
+      name: venue.name ?? venue.venue_name ?? "",
       address: venue.address ?? "",
       city: venue.city ?? "",
       state: venue.state ?? "",
       country: venue.country ?? "",
-      postal_code: venue.postal_code ?? "",
+      postal_code: String(venue.postal_code ?? ""),
       capacity: String(venue.capacity ?? 0),
       cost_per_day: String(venue.cost_per_day ?? 0),
     });
-
+    setFormError("");
     setError("");
-    setNotice("");
+    setSuccess("");
     setShowForm(true);
   }
 
-  function closeForm() {
-    if (saving) return;
-
+  function resetForm() {
     setShowForm(false);
     setEditingId(null);
-    setForm({ ...emptyVenue });
+    setForm({ ...EMPTY_FORM });
+    setFormError("");
   }
+
+  function closeForm() {
+    if (!saving) resetForm();
+  }
+
+  /* -------------------- Create / Update -------------------- */
 
   async function handleSubmit(event) {
     event.preventDefault();
 
     if (!canManage || saving) return;
 
-    setError("");
-    setNotice("");
-
-    if (!form.name.trim()) {
-      setError("Please enter a venue name.");
-      return;
-    }
-
     const capacity = Number(form.capacity);
     const cost = Number(form.cost_per_day);
 
+    if (!form.name.trim()) {
+      setFormError("Please enter a venue name.");
+      return;
+    }
+
     if (
       form.capacity.trim() === "" ||
-      !Number.isFinite(capacity) ||
-      capacity < 0 ||
-      !Number.isInteger(capacity)
+      !Number.isInteger(capacity) ||
+      capacity < 0
     ) {
-      setError("Capacity must be a non-negative whole number.");
+      setFormError("Capacity must be a non-negative whole number.");
       return;
     }
 
@@ -213,7 +248,7 @@ export default function Venues({ user }) {
       !Number.isFinite(cost) ||
       cost < 0
     ) {
-      setError("Cost per day must be a valid non-negative amount.");
+      setFormError("Cost per day must be a valid non-negative amount.");
       return;
     }
 
@@ -229,51 +264,54 @@ export default function Venues({ user }) {
     };
 
     setSaving(true);
+    setFormError("");
 
     try {
-      if (editingId !== null) {
+      if (editingId) {
         await updateVenue(editingId, payload);
-        setNotice("Venue updated successfully.");
       } else {
         await createVenue(payload);
-        setNotice("Venue added successfully.");
       }
 
-      setShowForm(false);
-      setEditingId(null);
-      setForm({ ...emptyVenue });
-
+      setSuccess(
+        editingId
+          ? "Venue updated successfully."
+          : "Venue added successfully."
+      );
+      resetForm();
       await loadVenues();
     } catch (err) {
-      setError(err?.message || "Unable to save venue.");
+      setFormError(err?.message || "Unable to save venue.");
     } finally {
       setSaving(false);
     }
   }
+
+  /* -------------------- Delete -------------------- */
 
   async function handleDelete(venue) {
     if (!canManage) return;
 
     const venueId = getId(venue);
 
-    if (venueId == null) {
+    if (!venueId) {
       setError("This venue has no valid ID and cannot be deleted.");
       return;
     }
 
-    const confirmed = window.confirm(
-      `Delete "${venue.name}"? This action cannot be undone.`
-    );
-
-    if (!confirmed) return;
+    if (
+      !window.confirm(`Delete "${getName(venue)}"? This cannot be undone.`)
+    ) {
+      return;
+    }
 
     setError("");
-    setNotice("");
+    setSuccess("");
     setDeletingId(venueId);
 
     try {
       await deleteVenue(venueId);
-      setNotice(`"${venue.name}" was deleted.`);
+      setSuccess("Venue deleted successfully.");
       await loadVenues();
     } catch (err) {
       setError(err?.message || "Unable to delete venue.");
@@ -282,12 +320,14 @@ export default function Venues({ user }) {
     }
   }
 
+  /* -------------------- Render -------------------- */
+
   return (
     <section className="venues-page">
-      <header className="venues-header">
+      <header className="venues-page-header">
         <div>
-          <p className="venues-eyebrow">EVENTSPHERE WORKSPACE</p>
-          <h1>Venue Management</h1>
+          <p className="venues-eyebrow">VENUE MANAGEMENT</p>
+          <h2>Venues</h2>
           <p className="venues-subtitle">
             Manage event venues, locations, capacity, and availability.
           </p>
@@ -296,72 +336,17 @@ export default function Venues({ user }) {
         {canManage && (
           <button
             type="button"
-            className="venues-primary"
-            onClick={showForm ? closeForm : openAddForm}
-            disabled={saving}
+            className="venues-primary-button"
+            onClick={openCreateForm}
           >
-            <span aria-hidden="true">{showForm ? "×" : "＋"}</span>
-            {showForm ? "Cancel" : "Add venue"}
+            + Add venue
           </button>
         )}
       </header>
 
-      <section className="venues-summary" aria-label="Venue statistics">
-        <article className="venues-stat venues-stat-blue">
-          <span className="venues-stat-icon">▦</span>
-          <div>
-            <p>Total venues</p>
-            <strong>{loading ? "…" : formatNumber(venues.length)}</strong>
-            <small>Registered spaces</small>
-          </div>
-        </article>
-
-        <article className="venues-stat venues-stat-green">
-          <span className="venues-stat-icon">✓</span>
-          <div>
-            <p>Available venues</p>
-            <strong>{loading ? "…" : formatNumber(availableCount)}</strong>
-            <small>Not marked as booked</small>
-          </div>
-        </article>
-
-        <article className="venues-stat venues-stat-red">
-          <span className="venues-stat-icon">▣</span>
-          <div>
-            <p>Booked venues</p>
-            <strong>{loading ? "…" : formatNumber(bookedCount)}</strong>
-            <small>Marked as booked</small>
-          </div>
-        </article>
-
-        <article className="venues-stat venues-stat-purple">
-          <span className="venues-stat-icon">♙</span>
-          <div>
-            <p>Total capacity</p>
-            <strong>{loading ? "…" : formatNumber(totalCapacity)}</strong>
-            <small>Combined guest capacity</small>
-          </div>
-        </article>
-      </section>
-
-      {notice && (
-        <div className="venues-message venues-message-success" role="status">
-          <span>✓</span>
-          <p>{notice}</p>
-          <button
-            type="button"
-            onClick={() => setNotice("")}
-            aria-label="Dismiss notification"
-          >
-            ×
-          </button>
-        </div>
-      )}
-
       {error && (
-        <div className="venues-message venues-message-error" role="alert">
-          <span>!</span>
-          <p>{error}</p>
+        <div className="venues-alert venues-alert-error" role="alert">
+          <span>{error}</span>
           <button
             type="button"
             onClick={() => setError("")}
@@ -372,310 +357,274 @@ export default function Venues({ user }) {
         </div>
       )}
 
-      {showForm && canManage && (
-        <form className="venues-form" onSubmit={handleSubmit}>
-          <div className="venues-form-heading">
-            <div>
-              <p className="venues-eyebrow">
-                {editingId !== null ? "UPDATE DETAILS" : "NEW LOCATION"}
-              </p>
-              <h2>{editingId !== null ? "Edit venue" : "Add a new venue"}</h2>
-              <p>Enter the venue information below.</p>
-            </div>
-
-            <button
-              type="button"
-              className="venues-close"
-              onClick={closeForm}
-              disabled={saving}
-              aria-label="Close form"
-            >
-              ×
-            </button>
-          </div>
-
-          <div className="venues-form-grid">
-            <label className="venues-field">
-              <span>Venue name *</span>
-              <input
-                name="name"
-                value={form.name}
-                onChange={updateField}
-                required
-                maxLength={150}
-                placeholder="e.g. Grand Convention Hall"
-              />
-            </label>
-
-            <label className="venues-field">
-              <span>Street address</span>
-              <input
-                name="address"
-                value={form.address}
-                onChange={updateField}
-                placeholder="Enter street address"
-              />
-            </label>
-
-            <label className="venues-field">
-              <span>City</span>
-              <input
-                name="city"
-                value={form.city}
-                onChange={updateField}
-                placeholder="Enter city"
-              />
-            </label>
-
-            <label className="venues-field">
-              <span>State</span>
-              <input
-                name="state"
-                value={form.state}
-                onChange={updateField}
-                placeholder="Enter state"
-              />
-            </label>
-
-            <label className="venues-field">
-              <span>Country</span>
-              <input
-                name="country"
-                value={form.country}
-                onChange={updateField}
-                placeholder="Enter country"
-              />
-            </label>
-
-            <label className="venues-field">
-              <span>PIN / Postal code</span>
-              <input
-                name="postal_code"
-                value={form.postal_code}
-                onChange={updateField}
-                placeholder="Enter postal code"
-              />
-            </label>
-
-            <label className="venues-field">
-              <span>Guest capacity *</span>
-              <input
-                type="number"
-                name="capacity"
-                min="0"
-                step="1"
-                value={form.capacity}
-                onChange={updateField}
-                required
-              />
-            </label>
-
-            <label className="venues-field">
-              <span>Cost per day (₹) *</span>
-              <input
-                type="number"
-                name="cost_per_day"
-                min="0"
-                step="0.01"
-                value={form.cost_per_day}
-                onChange={updateField}
-                required
-              />
-            </label>
-          </div>
-
-          <div className="venues-form-actions">
-            <button
-              type="button"
-              className="venues-secondary"
-              onClick={closeForm}
-              disabled={saving}
-            >
-              Cancel
-            </button>
-
-            <button
-              type="submit"
-              className="venues-primary"
-              disabled={saving}
-            >
-              {saving
-                ? "Saving..."
-                : editingId !== null
-                  ? "Save changes"
-                  : "Save venue"}
-            </button>
-          </div>
-        </form>
+      {success && (
+        <div className="venues-alert venues-alert-success" role="status">
+          <span>{success}</span>
+          <button
+            type="button"
+            onClick={() => setSuccess("")}
+            aria-label="Dismiss message"
+          >
+            ×
+          </button>
+        </div>
       )}
 
-      <section className="venues-directory">
-        <div className="venues-toolbar">
-          <div>
-            <h2>Venue list</h2>
-            <p>
-              {loading
-                ? "Loading registered venues..."
-                : `${filteredVenues.length} venue(s) displayed`}
-            </p>
-          </div>
-
-          <div className="venues-toolbar-actions">
-            <label className="venues-search">
-              <span aria-hidden="true">⌕</span>
-              <input
-                type="search"
-                aria-label="Search venues"
-                placeholder="Search by name or location..."
-                value={search}
-                onChange={(event) => setSearch(event.target.value)}
-              />
-            </label>
-
-            <button
-              type="button"
-              className="venues-secondary venues-refresh"
-              onClick={loadVenues}
-              disabled={loading}
-            >
-              ↻ {loading ? "Loading..." : "Refresh"}
-            </button>
-          </div>
-        </div>
-
-        {loading ? (
-          <div className="venues-empty">
-            <span className="venues-spinner" />
-            <p>Loading venue directory...</p>
-          </div>
-        ) : filteredVenues.length === 0 ? (
-          <div className="venues-empty">
-            <span className="venues-empty-icon">⌖</span>
-            <h3>
-              {venues.length === 0
-                ? "No venues added yet"
-                : "No matching venues"}
-            </h3>
-            <p>
-              {search
-                ? "Try another name, city, state, or postal code."
-                : "Add a venue to start building your directory."}
-            </p>
-
-            {canManage && venues.length === 0 && (
-              <button
-                type="button"
-                className="venues-primary"
-                onClick={openAddForm}
-              >
-                ＋ Add your first venue
-              </button>
-            )}
-          </div>
-        ) : (
-          <div className="venues-table-wrap">
-            <table className="venues-table">
-              <thead>
-                <tr>
-                  <th>#</th>
-                  <th>Venue name</th>
-                  <th>Location</th>
-                  <th>Capacity</th>
-                  <th>Cost per day (₹)</th>
-                  <th>Availability</th>
-                  <th>Actions</th>
-                </tr>
-              </thead>
-
-              <tbody>
-                {filteredVenues.map((venue, index) => {
-                  const venueId = getId(venue);
-                  const booked = isBooked(venue);
-
-                  return (
-                    <tr key={venueId ?? `${venue.name}-${index}`}>
-                      <td className="venues-row-number">{index + 1}</td>
-
-                      <td>
-                        <strong className="venues-table-name">
-                          {venue.name || "Unnamed venue"}
-                        </strong>
-                        {venue.address && (
-                          <small className="venues-table-address">
-                            {venue.address}
-                          </small>
-                        )}
-                      </td>
-
-                      <td>{getLocation(venue)}</td>
-                      <td>{formatNumber(venue.capacity)}</td>
-                      <td className="venues-cost-cell">
-                        {formatMoney(venue.cost_per_day)}
-                      </td>
-
-                      <td>
-                        <span
-                          className={`venues-availability ${
-                            booked ? "is-booked" : "is-available"
-                          }`}
-                        >
-                          {booked ? "Booked" : "Available"}
-                        </span>
-                      </td>
-
-                      <td>
-                        {canManage ? (
-                          <div className="venues-row-actions">
-                            <button
-                              type="button"
-                              className="venues-icon-action venues-edit-action"
-                              title="Edit venue"
-                              aria-label={`Edit ${venue.name || "venue"}`}
-                              disabled={venueId == null || saving}
-                              onClick={() => openEditForm(venue)}
-                            >
-                              ✎
-                            </button>
-
-                            <button
-                              type="button"
-                              className="venues-icon-action venues-delete-action"
-                              title="Delete venue"
-                              aria-label={`Delete ${venue.name || "venue"}`}
-                              disabled={
-                                venueId == null || deletingId === venueId
-                              }
-                              onClick={() => handleDelete(venue)}
-                            >
-                              {deletingId === venueId ? "…" : "×"}
-                            </button>
-                          </div>
-                        ) : (
-                          <span>—</span>
-                        )}
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-        )}
-
-        {!loading && filteredVenues.length > 0 && (
-          <footer className="venues-directory-footer">
-            <span>
-              Showing {filteredVenues.length} of {venues.length} venue(s)
-            </span>
-            <span>EventSphere · Find your perfect space</span>
-          </footer>
-        )}
+      <section className="venues-stat-grid" aria-label="Venue statistics">
+        {stats.map((stat) => (
+          <article className="venues-stat" key={stat.label}>
+            <span>{stat.label}</span>
+            <strong>
+              {loading || loadFailed ? "—" : formatNumber(stat.value)}
+            </strong>
+          </article>
+        ))}
       </section>
 
-      <footer className="venues-page-footer">
-        <span>© {new Date().getFullYear()} EventSphere</span>
-        <span>Every great event starts with the right venue.</span>
-      </footer>
+      <section className="venues-toolbar">
+        <input
+          type="search"
+          value={search}
+          onChange={(event) => setSearch(event.target.value)}
+          placeholder="Search venues by name or location..."
+          aria-label="Search venues"
+        />
+
+        <select
+          value={availabilityFilter}
+          onChange={(event) => setAvailabilityFilter(event.target.value)}
+          aria-label="Filter venues by availability"
+        >
+          <option value="All">All venues</option>
+          <option value="Available">Available</option>
+          <option value="Booked">Booked</option>
+        </select>
+
+        <button
+          type="button"
+          className="venues-secondary-button"
+          onClick={loadVenues}
+          disabled={loading}
+        >
+          {loading ? "Refreshing..." : "Refresh"}
+        </button>
+      </section>
+
+      {/* -------------------- Venue Cards -------------------- */}
+
+      {loading ? (
+        <div className="venues-empty">Loading venues...</div>
+      ) : loadFailed ? (
+        <div className="venues-empty">
+          <h3>Venues could not be loaded</h3>
+          <p>Check that the backend is running, then select Refresh.</p>
+        </div>
+      ) : visibleVenues.length === 0 ? (
+        <div className="venues-empty">
+          <h3>No venues found</h3>
+          <p>
+            {venues.length === 0
+              ? "Add your first venue to get started."
+              : "Try changing your search or availability filter."}
+          </p>
+
+          {canManage && venues.length === 0 && (
+            <button
+              type="button"
+              className="venues-primary-button"
+              onClick={openCreateForm}
+            >
+              Add your first venue
+            </button>
+          )}
+        </div>
+      ) : (
+        <div className="venues-grid">
+          {visibleVenues.map((venue, index) => {
+            const venueId = getId(venue);
+            const booked = isBooked(venue);
+
+            return (
+              <article
+                className="venues-card"
+                key={venueId || `venue-${index}`}
+              >
+                <div className="venues-card-top">
+                  <span
+                    className={`venues-status ${
+                      booked ? "is-booked" : "is-available"
+                    }`}
+                  >
+                    {booked ? "Booked" : "Available"}
+                  </span>
+                </div>
+
+                <h3>{getName(venue)}</h3>
+                <p className="venues-card-location">{getLocation(venue)}</p>
+
+                <div className="venues-card-details">
+                  <p>
+                    <span>Address</span>
+                    <strong>{venue.address || "Not specified"}</strong>
+                  </p>
+                  <p>
+                    <span>PIN / Postal code</span>
+                    <strong>{venue.postal_code || "—"}</strong>
+                  </p>
+                  <p>
+                    <span>Capacity</span>
+                    <strong>{formatNumber(venue.capacity)} guests</strong>
+                  </p>
+                  <p>
+                    <span>Cost per day</span>
+                    <strong>{formatMoney(venue.cost_per_day)}</strong>
+                  </p>
+                </div>
+
+                {canManage && (
+                  <div className="venues-card-actions">
+                    <button
+                      type="button"
+                      className="venues-secondary-button"
+                      onClick={() => openEditForm(venue)}
+                      disabled={!venueId}
+                    >
+                      Edit
+                    </button>
+                    <button
+                      type="button"
+                      className="venues-danger-button"
+                      onClick={() => handleDelete(venue)}
+                      disabled={!venueId || deletingId === venueId}
+                    >
+                      {deletingId === venueId ? "Deleting..." : "Delete"}
+                    </button>
+                  </div>
+                )}
+              </article>
+            );
+          })}
+        </div>
+      )}
+
+      {/* -------------------- Create / Edit Modal -------------------- */}
+
+      {showForm && canManage && (
+        <div
+          className="venues-modal-backdrop"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) closeForm();
+          }}
+        >
+          <section
+            className="venues-modal"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="venues-form-title"
+          >
+            <div className="venues-modal-heading">
+              <div>
+                <p className="venues-eyebrow">
+                  {editingId ? "UPDATE DETAILS" : "NEW VENUE"}
+                </p>
+                <h2 id="venues-form-title">
+                  {editingId ? "Edit venue" : "Add a venue"}
+                </h2>
+              </div>
+
+              <button
+                type="button"
+                className="venues-modal-close"
+                onClick={closeForm}
+                disabled={saving}
+                aria-label="Close venue form"
+              >
+                ×
+              </button>
+            </div>
+
+            <form className="venues-form" onSubmit={handleSubmit}>
+              <label>
+                Venue name
+                <input
+                  name="name"
+                  value={form.name}
+                  onChange={updateField}
+                  placeholder="e.g. Grand Convention Hall"
+                  maxLength={150}
+                  required
+                />
+              </label>
+
+              {TEXT_FIELDS.map((field) => (
+                <label key={field.name}>
+                  {field.label}
+                  <input
+                    name={field.name}
+                    value={form[field.name]}
+                    onChange={updateField}
+                    maxLength={field.maxLength}
+                  />
+                </label>
+              ))}
+
+              <label>
+                Guest capacity
+                <input
+                  type="number"
+                  name="capacity"
+                  min="0"
+                  step="1"
+                  value={form.capacity}
+                  onChange={updateField}
+                  required
+                />
+              </label>
+
+              <label>
+                Cost per day (₹)
+                <input
+                  type="number"
+                  name="cost_per_day"
+                  min="0"
+                  step="0.01"
+                  value={form.cost_per_day}
+                  onChange={updateField}
+                  required
+                />
+              </label>
+
+              {formError && (
+                <p className="venues-form-error" role="alert">
+                  {formError}
+                </p>
+              )}
+
+              <div className="venues-form-actions">
+                <button
+                  type="button"
+                  className="venues-secondary-button"
+                  onClick={closeForm}
+                  disabled={saving}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="venues-primary-button"
+                  disabled={saving}
+                >
+                  {saving
+                    ? "Saving..."
+                    : editingId
+                      ? "Save changes"
+                      : "Add venue"}
+                </button>
+              </div>
+            </form>
+          </section>
+        </div>
+      )}
     </section>
   );
 }

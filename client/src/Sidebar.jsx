@@ -1,109 +1,229 @@
 
-import { useEffect, useRef, useState } from "react";
-import { Bell } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  LayoutDashboard,
+  Bell,
+  CalendarDays,
+  ClipboardCheck,
+  Wallet,
+  FileText,
+  Users,
+  Handshake,
+  MapPin,
+  Package,
+  Sparkles,
+  TrendingUp,
+  CalendarClock,
+  FlaskConical,
+  ShieldCheck,
+  Ticket,
+  UserRound,
+  Briefcase,
+  LogOut,
+  ChevronLeft,
+  Menu,
+  X,
+  PanelLeftClose,
+  PanelLeftOpen,
+} from "lucide-react";
+
 import "./Sidebar.css";
 
-// =========================================================
-// ORGANIZER NAVIGATION
-// =========================================================
+/* =========================================================
+   NAVIGATION CONFIGURATION
+========================================================= */
 
-const organizerNavigationItems = [
-  { label: "Dashboard", icon: "◈", href: "#overview" },
-  { label: "Notifications", icon: "bell", href: "#notifications" },
-  { label: "Events", icon: "▦", href: "#events" },
-  { label: "Attendance", icon: "✓", href: "#attendance" },
-  { label: "Budget", icon: "₹", href: "#budget" },
-  { label: "Reports", icon: "▤", href: "#reports" },
-  { label: "Vendors", icon: "♙", href: "#vendors" },
-  { label: "Sponsorships", icon: "▣", href: "#sponsorships" },
-  { label: "Venues", icon: "⌖", href: "#venues" },
-  { label: "Resources", icon: "◇", href: "#resources" },
+const ICONS = {
+  dashboard: LayoutDashboard,
+  notifications: Bell,
+  events: CalendarDays,
+  attendance: ClipboardCheck,
+  budget: Wallet,
+  reports: FileText,
+  vendors: Users,
+  sponsorships: Handshake,
+  venues: MapPin,
+  resources: Package,
+  optimization: Sparkles,
+  forecasting: TrendingUp,
+  scheduling: CalendarClock,
+  testing: FlaskConical,
+  approvals: ShieldCheck,
+  tickets: Ticket,
+  profile: UserRound,
+  services: Briefcase,
+};
+
+const createItem = (label, icon, href) => ({
+  label,
+  icon,
+  href,
+});
+
+/* Organizer navigation */
+
+const organizerGroups = [
   {
-  label: "Resource Optimization",
-  icon: "⟡",
-  href: "#resource-optimization",
-},
-{
-  label: "System Testing",
-  icon: "✓",
-  href: "#system-testing",
-},
-{ label: "Forecasting", icon: "⧖", href: "#forecasting" },
-  { label: "Scheduling", icon: "◷", href: "#scheduling" },
-];
-
-// =========================================================
-// ADMIN NAVIGATION
-// =========================================================
-
-const adminNavigationItems = [
-  ...organizerNavigationItems,
+    title: "OVERVIEW",
+    items: [
+      createItem("Dashboard", "dashboard", "#overview"),
+      createItem("Notifications", "notifications", "#notifications"),
+    ],
+  },
   {
-    label: "Approvals",
-    icon: "✓",
-    href: "#approvals",
+    title: "EVENT MANAGEMENT",
+    items: [
+      createItem("Events", "events", "#events"),
+      createItem("Venues", "venues", "#venues"),
+      createItem("Attendance", "attendance", "#attendance"),
+      createItem("Scheduling", "scheduling", "#scheduling"),
+      
+    ],
+  },
+  {
+    title: "FINANCE & PARTNERS",
+    items: [
+      createItem("Budget", "budget", "#budget"),
+      createItem("Sponsorships", "sponsorships", "#sponsorships"),
+      createItem("Vendors", "vendors", "#vendors"),
+    ],
+  },
+  {
+    title: "RESOURCES",
+    items: [
+      createItem("Resources", "resources", "#resources"),
+      createItem(
+        "Resource Optimization",
+        "optimization",
+        "#resource-optimization"
+      ),
+    ],
+  },
+  {
+    title: "ANALYTICS & TOOLS",
+    items: [
+      createItem("Reports", "reports", "#reports"),
+      createItem("Forecasting", "forecasting", "#forecasting"),
+      createItem("System Testing", "testing", "#system-testing"),
+    ],
   },
 ];
 
-// =========================================================
-// VENDOR NAVIGATION
-// =========================================================
+/* Administrator navigation */
 
-const vendorNavigationItems = [
-  { label: "Dashboard", icon: "◈", href: "#overview" },
-  { label: "Notifications", icon: "bell", href: "#notifications" },
-  { label: "My Profile", icon: "♙", href: "#profile" },
-  { label: "Services", icon: "◇", href: "#services" },
+const adminGroups = [
+  ...organizerGroups,
+  {
+    title: "ADMINISTRATION",
+    items: [
+      createItem("Approvals", "approvals", "#approvals"),
+    ],
+  },
 ];
 
-// =========================================================
-// ATTENDEE NAVIGATION
-// =========================================================
+/* Vendor navigation */
 
-const attendeeNavigationItems = [
-  { label: "Dashboard", icon: "◈", href: "#overview" },
-  { label: "Notifications", icon: "bell", href: "#notifications" },
-  { label: "My Tickets", icon: "▦", href: "#tickets" },
-  { label: "Events", icon: "◷", href: "#events" },
+const vendorGroups = [
+  {
+    title: "OVERVIEW",
+    items: [
+      createItem("Dashboard", "dashboard", "#overview"),
+      createItem("Notifications", "notifications", "#notifications"),
+    ],
+  },
+  {
+    title: "MY BUSINESS",
+    items: [
+      createItem("My Profile", "profile", "#profile"),
+      createItem("Services", "services", "#services"),
+    ],
+  },
 ];
 
-// =========================================================
-// ROLE HELPERS
-// =========================================================
+/* Attendee navigation */
+
+const attendeeGroups = [
+  {
+    title: "OVERVIEW",
+    items: [
+      createItem("Dashboard", "dashboard", "#overview"),
+      createItem("Notifications", "notifications", "#notifications"),
+    ],
+  },
+  {
+    title: "MY EXPERIENCE",
+    items: [
+      createItem("My Tickets", "tickets", "#tickets"),
+      createItem("Events", "events", "#events"),
+    ],
+  },
+];
+
+/* =========================================================
+   ROLE HELPERS
+========================================================= */
 
 function getUserRole(user) {
-  return String(
+  const role =
     user?.activeRole ||
-      user?.role ||
-      user?.user_role ||
-      user?.user?.role ||
-      "Attendee"
-  )
-    .trim()
-    .toLowerCase();
+    user?.role ||
+    user?.user_role ||
+    user?.user?.role ||
+    "Attendee";
+
+  return String(role).trim().toLowerCase();
 }
 
-function getNavigationItems(role) {
+function getNavigationGroups(role) {
   switch (role) {
-    case "vendor":
-      return vendorNavigationItems;
-
-    case "attendee":
-      return attendeeNavigationItems;
-
     case "admin":
     case "administrator":
-      return adminNavigationItems;
+      return adminGroups;
 
     case "organizer":
+      return organizerGroups;
+
+    case "vendor":
+      return vendorGroups;
+
+    case "attendee":
     default:
-      return organizerNavigationItems;
+      return attendeeGroups;
   }
 }
 
-// =========================================================
-// SIDEBAR COMPONENT
-// =========================================================
+function getDisplayName(user) {
+  return (
+    user?.name ||
+    user?.full_name ||
+    user?.username ||
+    user?.user?.name ||
+    "User"
+  );
+}
+
+function getInitials(name) {
+  const words = String(name).trim().split(/\s+/).filter(Boolean);
+
+  if (!words.length) return "U";
+
+  return words
+    .slice(0, 2)
+    .map((word) => word.charAt(0).toUpperCase())
+    .join("");
+}
+
+function getDisplayRole(role) {
+  if (!role) return "Attendee";
+
+  return String(role)
+    .replace(/[_-]/g, " ")
+    .replace(/\b\w/g, (letter) => letter.toUpperCase());
+}
+
+/* =========================================================
+   SIDEBAR COMPONENT
+========================================================= */
 
 export default function Sidebar({
   user,
@@ -115,36 +235,34 @@ export default function Sidebar({
   const [mobileOpen, setMobileOpen] = useState(false);
   const [isMobile, setIsMobile] = useState(false);
 
-  const menuButtonRef = useRef(null);
   const sidebarRef = useRef(null);
+  const menuButtonRef = useRef(null);
 
-  // =======================================================
-  // USER INFORMATION
-  // =======================================================
+  /* User information */
 
-  const userName =
-    user?.name ||
-    user?.full_name ||
-    user?.username ||
-    user?.user?.name ||
-    "User";
+  const userName = getDisplayName(user);
 
-  const userRole =
+  const role = getUserRole(user);
+
+  const userRole = getDisplayRole(
     user?.activeRole ||
     user?.role ||
     user?.user_role ||
-    user?.user?.role ||
-    "Attendee";
+    user?.user?.role
+  );
 
-  const initial =
-    String(userName).trim().charAt(0).toUpperCase() || "U";
+  const initials = getInitials(userName);
 
-  const role = getUserRole(user);
-  const navigationItems = getNavigationItems(role);
+  /* Role-based navigation */
 
-  // =======================================================
-  // RESPONSIVE SCREEN HANDLING
-  // =======================================================
+  const navigationGroups = useMemo(
+    () => getNavigationGroups(role),
+    [role]
+  );
+
+  /* =======================================================
+     RESPONSIVE SCREEN DETECTION
+  ======================================================= */
 
   useEffect(() => {
     const mediaQuery = window.matchMedia("(max-width: 900px)");
@@ -171,24 +289,23 @@ export default function Sidebar({
     };
   }, []);
 
-  // =======================================================
-  // MOBILE KEYBOARD HANDLING
-  // =======================================================
+  /* =======================================================
+     MOBILE KEYBOARD ACCESSIBILITY
+  ======================================================= */
 
   useEffect(() => {
     if (!mobileOpen || !isMobile) return;
 
     const handleEscape = (event) => {
       if (event.key === "Escape") {
-        setMobileOpen(false);
-        menuButtonRef.current?.focus();
+        closeMobileSidebar();
       }
     };
 
     window.addEventListener("keydown", handleEscape);
 
     const firstLink = sidebarRef.current?.querySelector(
-      ".es-sidebar-nav a, .es-brand"
+      ".es-sidebar-nav a"
     );
 
     firstLink?.focus();
@@ -198,42 +315,43 @@ export default function Sidebar({
     };
   }, [mobileOpen, isMobile]);
 
-  // =======================================================
-  // SIDEBAR TOGGLE
-  // =======================================================
+  /* =======================================================
+     SIDEBAR ACTIONS
+  ======================================================= */
 
   function toggleSidebar() {
     if (isMobile) {
       setMobileOpen((previous) => !previous);
-    } else {
-      setCollapsed((previous) => !previous);
+      return;
     }
-  }
 
-  // =======================================================
-  // CLOSE MOBILE SIDEBAR
-  // =======================================================
+    setCollapsed((previous) => !previous);
+  }
 
   function closeMobileSidebar() {
+    setMobileOpen(false);
+
     if (isMobile) {
-      setMobileOpen(false);
+      requestAnimationFrame(() => {
+        menuButtonRef.current?.focus();
+      });
     }
   }
 
-  // =======================================================
-  // NAVIGATION
-  // =======================================================
+  /* =======================================================
+     NAVIGATION HANDLERS
+  ======================================================= */
 
   function handleNavigation(event, item) {
     event.preventDefault();
-
-    if (item.soon) return;
 
     if (typeof onNavigate === "function") {
       onNavigate(item.label);
     }
 
-    closeMobileSidebar();
+    if (isMobile) {
+      closeMobileSidebar();
+    }
   }
 
   function handleBrandClick(event) {
@@ -243,24 +361,30 @@ export default function Sidebar({
       onNavigate("Dashboard");
     }
 
-    closeMobileSidebar();
-  }
-
-  // =======================================================
-  // NAVIGATION ICON RENDERER
-  // =======================================================
-
-  function renderNavigationIcon(icon) {
-    if (icon === "bell") {
-      return <Bell size={19} strokeWidth={1.8} />;
+    if (isMobile) {
+      closeMobileSidebar();
     }
-
-    return icon;
   }
 
-  // =======================================================
-  // SIDEBAR CLASSES
-  // =======================================================
+  /* =======================================================
+     ICON RENDERER
+  ======================================================= */
+
+  function renderIcon(iconName, size = 19) {
+    const IconComponent = ICONS[iconName] || LayoutDashboard;
+
+    return (
+      <IconComponent
+        size={size}
+        strokeWidth={1.8}
+        aria-hidden="true"
+      />
+    );
+  }
+
+  /* =======================================================
+     CSS CLASSES
+  ======================================================= */
 
   const sidebarClass = [
     "es-sidebar",
@@ -278,13 +402,13 @@ export default function Sidebar({
       ? "Expand sidebar"
       : "Collapse sidebar";
 
-  // =======================================================
-  // RENDER
-  // =======================================================
+  /* =======================================================
+     RENDER
+  ======================================================= */
 
   return (
     <>
-      {/* Mobile menu button */}
+      {/* Mobile menu trigger */}
 
       {isMobile && (
         <button
@@ -297,7 +421,7 @@ export default function Sidebar({
           aria-controls="eventsphere-sidebar"
           hidden={mobileOpen}
         >
-          <span aria-hidden="true">☰</span>
+          <Menu size={23} />
         </button>
       )}
 
@@ -312,45 +436,27 @@ export default function Sidebar({
         />
       )}
 
-      {/* Sidebar */}
+      {/* Main sidebar */}
 
       <aside
         ref={sidebarRef}
         id="eventsphere-sidebar"
         className={sidebarClass}
-        aria-label="EventSphere sidebar"
+        aria-label="EventSphere navigation"
         aria-hidden={isMobile && !mobileOpen}
         inert={isMobile && !mobileOpen}
       >
-        {/* Header */}
+        {/* Brand header */}
 
         <div className="es-sidebar-header">
           <a
-            className="es-brand"
             href="#overview"
+            className="es-brand"
             onClick={handleBrandClick}
-            title="EventSphere"
-            tabIndex={isMobile && !mobileOpen ? -1 : 0}
+            title="EventSphere Dashboard"
           >
-            <span className="es-brand-icon" aria-hidden="true">
-              <svg
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="1.8"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              >
-                <rect
-                  x="3"
-                  y="5"
-                  width="18"
-                  height="16"
-                  rx="2"
-                />
-
-                <path d="M16 3v4M8 3v4M3 10h18M9 15l2 2 4-4" />
-              </svg>
+            <span className="es-brand-icon">
+              <CalendarDays size={23} strokeWidth={2} />
             </span>
 
             <span className="es-brand-name">
@@ -366,85 +472,87 @@ export default function Sidebar({
             aria-expanded={isMobile ? mobileOpen : !collapsed}
             title={toggleLabel}
           >
-            <span aria-hidden="true">
-              {isMobile && mobileOpen
-                ? "×"
-                : collapsed && !isMobile
-                  ? "☰"
-                  : "‹"}
-            </span>
+            {isMobile && mobileOpen ? (
+              <X size={20} />
+            ) : collapsed && !isMobile ? (
+              <PanelLeftOpen size={19} />
+            ) : (
+              <PanelLeftClose size={19} />
+            )}
           </button>
         </div>
 
-        {/* Navigation caption */}
+        {/* Workspace identity */}
 
-        <p className="es-sidebar-caption">
-          WORKSPACE
-        </p>
+        <div className="es-sidebar-workspace">
+          <span className="es-workspace-indicator" />
 
-        {/* Navigation */}
+          <span className="es-workspace-name">
+            {userRole} Workspace
+          </span>
+        </div>
+
+        {/* Navigation groups */}
 
         <nav
           className="es-sidebar-nav"
           aria-label="Main navigation"
         >
-          {navigationItems.map((item) => {
-            const isActive = item.label === activePage;
+          {navigationGroups.map((group) => (
+            <div
+              className="es-sidebar-group"
+              key={group.title}
+            >
+              <p className="es-sidebar-caption">
+                {group.title}
+              </p>
 
-            if (item.soon) {
-              return (
-                <div
-                  key={item.label}
-                  className="es-sidebar-link es-sidebar-disabled"
-                  title={`${item.label} feature coming later`}
-                  aria-disabled="true"
-                >
-                  <span className="es-nav-icon" aria-hidden="true">
-                    {renderNavigationIcon(item.icon)}
-                  </span>
+              <div className="es-sidebar-group-items">
+                {group.items.map((item) => {
+                  const isActive = activePage === item.label;
 
-                  <span className="es-nav-label">
-                    {item.label}
-                  </span>
+                  return (
+                    <a
+                      key={item.label}
+                      href={item.href}
+                      className={[
+                        "es-sidebar-link",
+                        isActive ? "es-sidebar-active" : "",
+                      ]
+                        .filter(Boolean)
+                        .join(" ")}
+                      aria-current={
+                        isActive ? "page" : undefined
+                      }
+                      onClick={(event) =>
+                        handleNavigation(event, item)
+                      }
+                      title={
+                        collapsed && !isMobile
+                          ? item.label
+                          : undefined
+                      }
+                    >
+                      <span className="es-nav-icon">
+                        {renderIcon(item.icon)}
+                      </span>
 
-                  <span className="es-nav-soon">
-                    Later
-                  </span>
-                </div>
-              );
-            }
+                      <span className="es-nav-label">
+                        {item.label}
+                      </span>
 
-            return (
-              <a
-                key={item.label}
-                className={`es-sidebar-link ${
-                  isActive ? "es-sidebar-active" : ""
-                }`}
-                href={item.href}
-                aria-current={isActive ? "page" : undefined}
-                onClick={(event) =>
-                  handleNavigation(event, item)
-                }
-                title={
-                  collapsed && !isMobile
-                    ? item.label
-                    : undefined
-                }
-                tabIndex={isMobile && !mobileOpen ? -1 : 0}
-              >
-                <span className="es-nav-icon" aria-hidden="true">
-                  {renderNavigationIcon(item.icon)}
-                </span>
-
-                <span className="es-nav-label">
-                  {item.label}
-                </span>
-              </a>
-            );
-          })}
+                      {isActive && (
+                        <span className="es-nav-active-indicator" />
+                      )}
+                    </a>
+                  );
+                })}
+              </div>
+            </div>
+          ))}
         </nav>
 
-        {/* User information and logout */}
+        {/* Bottom user section */}
 
         <div className="es-sidebar-bottom">
           <div
@@ -452,7 +560,7 @@ export default function Sidebar({
             title={`${userName} — ${userRole}`}
           >
             <span className="es-user-avatar">
-              {initial}
+              {initials}
             </span>
 
             <span className="es-user-details">
@@ -460,6 +568,8 @@ export default function Sidebar({
               <small>{userRole}</small>
             </span>
           </div>
+
+          {/* Logout */}
 
           <button
             type="button"
@@ -471,8 +581,8 @@ export default function Sidebar({
                 : undefined
             }
           >
-            <span className="es-logout-icon" aria-hidden="true">
-              ↪
+            <span className="es-logout-icon">
+              <LogOut size={19} />
             </span>
 
             <span className="es-logout-label">

@@ -1,16 +1,5 @@
 import { useMemo, useState } from "react";
 import {
-  Activity,
-  AlertTriangle,
-  CheckCircle2,
-  Clock3,
-  Download,
-  Play,
-  RefreshCw,
-  ShieldCheck,
-  XCircle,
-} from "lucide-react";
-import {
   Area,
   AreaChart,
   CartesianGrid,
@@ -34,14 +23,26 @@ const CATEGORY_ORDER = [
   "Usability",
 ];
 
+/* -------------------- Helpers -------------------- */
+
 function formatMs(value) {
   return typeof value === "number" && Number.isFinite(value)
     ? `${value.toFixed(2)} ms`
     : "—";
 }
 
+function formatMetrics(metrics) {
+  return Object.entries(metrics || {})
+    .filter(([, value]) =>
+      ["string", "number", "boolean"].includes(typeof value)
+    )
+    .map(([key, value]) => `${key.replaceAll("_", " ")}: ${value}`)
+    .join(" · ");
+}
+
 function collectStylesheetText() {
   let text = "";
+
   for (const sheet of Array.from(document.styleSheets)) {
     try {
       for (const rule of Array.from(sheet.cssRules || [])) {
@@ -51,84 +52,83 @@ function collectStylesheetText() {
       // A cross-origin stylesheet cannot be inspected by the browser.
     }
   }
+
   return text;
 }
 
+function createCheck(id, title, passed, passMessage, failMessage, metrics = {}) {
+  return {
+    id,
+    category: "Usability",
+    title,
+    status: passed ? "passed" : "failed",
+    message: passed ? passMessage : failMessage,
+    metrics,
+  };
+}
+
 function runBrowserChecks() {
-  const checks = [];
+  const started = performance.now();
   const styles = collectStylesheetText();
   const viewport = document.querySelector('meta[name="viewport"]');
 
   const hasMobileRules = /max-width\s*:\s*(380|650)px/i.test(styles);
   const hasTabletRules = /max-width\s*:\s*1100px/i.test(styles);
 
-  checks.push({
-    id: "viewport_meta",
-    category: "Usability",
-    title: "Responsive viewport configuration",
-    status: viewport ? "passed" : "failed",
-    message: viewport
-      ? "Viewport meta tag is present."
-      : "Viewport meta tag is missing from index.html.",
-    duration_ms: 0,
-    metrics: {},
-  });
-
-  checks.push({
-    id: "responsive_css",
-    category: "Usability",
-    title: "Responsive CSS breakpoints",
-    status: hasMobileRules && hasTabletRules ? "passed" : "failed",
-    message:
-      hasMobileRules && hasTabletRules
-        ? "Mobile and tablet responsive breakpoints were found in loaded stylesheets."
-        : "Expected mobile and tablet breakpoints were not both found in loaded stylesheets.",
-    duration_ms: 0,
-    metrics: {
-      mobile_breakpoint_found: hasMobileRules,
-      tablet_breakpoint_found: hasTabletRules,
-      current_viewport_width: window.innerWidth,
-    },
-  });
-
-  const unnamedButtons = Array.from(document.querySelectorAll("button")).filter(
+  const buttons = Array.from(document.querySelectorAll("button"));
+  const unnamedButtons = buttons.filter(
     (button) =>
       !String(button.innerText || "").trim() &&
       !button.getAttribute("aria-label") &&
       !button.getAttribute("title")
   );
 
-  checks.push({
-    id: "button_accessibility",
-    category: "Usability",
-    title: "System Testing page button labels",
-    status: unnamedButtons.length === 0 ? "passed" : "failed",
-    message:
-      unnamedButtons.length === 0
-        ? "All buttons on the current System Testing page have accessible names."
-        : `${unnamedButtons.length} button(s) on the current page have no accessible name.`,
-    duration_ms: 0,
-    metrics: {
-      buttons_checked: document.querySelectorAll("button").length,
-      unnamed_buttons: unnamedButtons.length,
-    },
-  });
+  const checks = [
+    createCheck(
+      "viewport_meta",
+      "Responsive viewport configuration",
+      Boolean(viewport),
+      "Viewport meta tag is present.",
+      "Viewport meta tag is missing from index.html."
+    ),
+    createCheck(
+      "responsive_css",
+      "Responsive CSS breakpoints",
+      hasMobileRules && hasTabletRules,
+      "Mobile and tablet responsive breakpoints were found in loaded stylesheets.",
+      "Expected mobile and tablet breakpoints were not both found in loaded stylesheets.",
+      {
+        mobile_breakpoint_found: hasMobileRules,
+        tablet_breakpoint_found: hasTabletRules,
+        current_viewport_width: window.innerWidth,
+      }
+    ),
+    createCheck(
+      "button_accessibility",
+      "System Testing page button labels",
+      unnamedButtons.length === 0,
+      "All buttons on the current page have accessible names.",
+      `${unnamedButtons.length} button(s) on the current page have no accessible name.`,
+      {
+        buttons_checked: buttons.length,
+        unnamed_buttons: unnamedButtons.length,
+      }
+    ),
+    createCheck(
+      "main_landmark",
+      "Main page landmark",
+      Boolean(document.querySelector("main")),
+      "A main landmark is present on the current page.",
+      "The current page does not contain a main landmark."
+    ),
+  ];
 
-  const main = document.querySelector("main");
-  checks.push({
-    id: "main_landmark",
-    category: "Usability",
-    title: "Main page landmark",
-    status: main ? "passed" : "failed",
-    message: main
-      ? "A main landmark is present on the current page."
-      : "The current page does not contain a main landmark.",
-    duration_ms: 0,
-    metrics: {},
-  });
+  const duration = Number((performance.now() - started).toFixed(3));
 
-  return checks;
+  return checks.map((check) => ({ ...check, duration_ms: duration }));
 }
+
+/* -------------------- Component -------------------- */
 
 export default function SystemTesting() {
   const [suite, setSuite] = useState(null);
@@ -144,26 +144,23 @@ export default function SystemTesting() {
     setError("");
     setSuite(null);
     setBrowserChecks([]);
+    setLastRun(null);
 
-    const browserStarted = performance.now();
-    const localChecks = runBrowserChecks().map((item) => ({
-      ...item,
-      duration_ms: Number((performance.now() - browserStarted).toFixed(3)),
-    }));
+    const localChecks = runBrowserChecks();
 
     try {
       const response = await runTestingSuite();
+
       if (!response || !Array.isArray(response.results)) {
         throw new Error("The backend returned an unexpected testing result.");
       }
 
       setSuite(response);
-      setBrowserChecks(localChecks);
-      setLastRun(new Date().toLocaleString());
     } catch (err) {
-      setBrowserChecks(localChecks);
       setError(err?.message || "Unable to run the testing suite.");
     } finally {
+      setBrowserChecks(localChecks);
+      setLastRun(new Date().toLocaleString("en-IN"));
       setLoading(false);
     }
   }
@@ -173,45 +170,61 @@ export default function SystemTesting() {
     [suite, browserChecks]
   );
 
-  const summary = useMemo(() => {
-    const passed = allResults.filter((item) => item.status === "passed").length;
-    const failed = allResults.filter((item) => item.status === "failed").length;
-    const total = allResults.length;
-    return {
-      total,
-      passed,
-      failed,
-      rate: total ? Number(((passed / total) * 100).toFixed(1)) : null,
-    };
-  }, [allResults]);
+  const backendMissing = !suite && browserChecks.length > 0;
 
-  const performanceData = useMemo(() => {
-    return allResults
-      .filter((item) => item.category === "Performance" && item.duration_ms != null)
-      .map((item, index) => ({
-        sample: index + 1,
-        name: item.title,
-        duration: Number(item.duration_ms) || 0,
-      }));
-  }, [allResults]);
+  const passedCount = allResults.filter((item) => item.status === "passed").length;
+  const failedCount = allResults.filter((item) => item.status === "failed").length;
+  const totalCount = allResults.length;
+  const successRate = totalCount
+    ? Number(((passedCount / totalCount) * 100).toFixed(1))
+    : null;
+
+  const securityResults = allResults.filter(
+    (item) => item.category === "Security"
+  );
+
+  const performanceData = allResults
+    .filter(
+      (item) => item.category === "Performance" && item.duration_ms != null
+    )
+    .map((item, index) => ({
+      sample: index + 1,
+      name: item.title,
+      duration: Number(item.duration_ms) || 0,
+    }));
+
+  // Includes any category the backend adds that is not in CATEGORY_ORDER.
+  const categories = [
+    ...new Set([...CATEGORY_ORDER, ...allResults.map((item) => item.category)]),
+  ];
+
+  const groupedResults = categories
+    .map((category) => ({
+      category,
+      results: allResults.filter((item) => item.category === category),
+    }))
+    .filter((group) => group.results.length > 0);
 
   function downloadReport() {
     if (!allResults.length) return;
 
     const lines = [
-      "EVENTSPHERE - MILESTONE 4 DAY 5 AUTOMATED TEST REPORT",
-      `Generated: ${new Date().toLocaleString()}`,
+      "EVENTSPHERE - SYSTEM TESTING",
+      `Generated: ${new Date().toLocaleString("en-IN")}`,
       `Backend run ID: ${suite?.run_id || "Not available"}`,
+      ...(backendMissing
+        ? ["WARNING: Backend tests did not run. Browser checks only."]
+        : []),
       "",
-      `Total executed: ${summary.total}`,
-      `Passed: ${summary.passed}`,
-      `Failed: ${summary.failed}`,
-      `Success rate: ${summary.rate ?? 0}%`,
+      `Total executed: ${totalCount}`,
+      `Passed: ${passedCount}`,
+      `Failed: ${failedCount}`,
+      `Success rate: ${successRate ?? 0}%`,
       "",
       "TEST DETAILS",
       ...allResults.flatMap((item) => [
         "",
-        `[${item.status.toUpperCase()}] ${item.category} - ${item.title}`,
+        `[${String(item.status).toUpperCase()}] ${item.category} - ${item.title}`,
         item.message,
         `Duration: ${formatMs(item.duration_ms)}`,
         JSON.stringify(item.metrics || {}),
@@ -229,34 +242,52 @@ export default function SystemTesting() {
     });
     const url = URL.createObjectURL(blob);
     const anchor = document.createElement("a");
+
     anchor.href = url;
-    anchor.download = "EventSphere-Milestone-4-Day-5-Test-Report.txt";
+    anchor.download = "EventSphere-Test-Report.txt";
     document.body.appendChild(anchor);
     anchor.click();
     anchor.remove();
     URL.revokeObjectURL(url);
   }
 
-  const groupedResults = CATEGORY_ORDER.map((category) => ({
-    category,
-    results: allResults.filter((item) => item.category === category),
-  })).filter((group) => group.results.length > 0);
+  const stats = [
+    {
+      label: "Test success rate",
+      value: successRate === null ? "—" : `${successRate}%`,
+      note: backendMissing
+        ? "Browser checks only"
+        : `${passedCount} passed · ${failedCount} failed`,
+    },
+    {
+      label: "Tests executed",
+      value: totalCount,
+      note: `${suite?.results?.length || 0} backend · ${browserChecks.length} browser`,
+    },
+    {
+      label: "Suite duration",
+      value: suite ? formatMs(suite.summary?.duration_ms) : "—",
+      note: "Backend execution time",
+    },
+    {
+      label: "Security checks",
+      value: securityResults.length || "—",
+      note: securityResults.length
+        ? `${securityResults.filter((item) => item.status === "passed").length} passed`
+        : "Authentication and route guards",
+    },
+  ];
 
   return (
     <main className="system-testing-page">
       <header className="st-header">
-        <div className="st-header-left">
-          <div className="st-header-icon">
-            <ShieldCheck size={30} />
-          </div>
-          <div>
-            <span className="st-eyebrow">MILESTONE 4 · DAY 5</span>
-            <h1>Testing &amp; Performance</h1>
-            <p>
-              Automated diagnostics for dashboard, reports, optimization,
-              forecasting, security, reliability, performance and usability.
-            </p>
-          </div>
+        <div>
+          <p className="st-eyebrow">SYSTEM TESTING</p>
+          <h2>Testing &amp; Performance</h2>
+          <p className="st-subtitle">
+            Automated diagnostics for dashboard, reports, optimization,
+            forecasting, security, reliability, performance, and usability.
+          </p>
         </div>
 
         <div className="st-header-actions">
@@ -266,214 +297,212 @@ export default function SystemTesting() {
             onClick={downloadReport}
             disabled={!allResults.length}
           >
-            <Download size={16} />
-            Download Report
+            Download report
           </button>
+
           <button
             type="button"
             className="st-primary-button"
             onClick={runFullDiagnostics}
             disabled={loading}
           >
-            {loading ? <RefreshCw size={16} className="st-spinning" /> : <Play size={16} />}
-            {loading ? "Running Complete Suite..." : "Run Full Diagnostics"}
+            {loading ? "Running..." : "Run full diagnostics"}
           </button>
         </div>
       </header>
 
       {error && (
-        <div className="st-error-banner" role="alert">
-          <AlertTriangle size={18} />
+        <div className="st-alert" role="alert">
           <span>{error}</span>
+
+          <button
+            type="button"
+            onClick={() => setError("")}
+            aria-label="Dismiss error"
+          >
+            ×
+          </button>
         </div>
       )}
 
-      <section className="st-summary-grid">
-        <article className="st-summary-card st-green">
-          <div className="st-summary-icon"><CheckCircle2 size={24} /></div>
-          <div>
-            <span>Test Success Rate</span>
-            <strong>{summary.rate === null ? "—" : `${summary.rate}%`}</strong>
-            <small>{summary.passed} passed · {summary.failed} failed</small>
-          </div>
-        </article>
+      {/* -------------------- Stats -------------------- */}
 
-        <article className="st-summary-card st-purple">
-          <div className="st-summary-icon"><Activity size={24} /></div>
-          <div>
-            <span>Tests Executed</span>
-            <strong>{summary.total}</strong>
-            <small>{suite?.summary?.total || 0} backend · {browserChecks.length} browser</small>
-          </div>
-        </article>
-
-        <article className="st-summary-card st-blue">
-          <div className="st-summary-icon"><Clock3 size={24} /></div>
-          <div>
-            <span>Suite Duration</span>
-            <strong>{suite ? formatMs(suite.summary?.duration_ms) : "—"}</strong>
-            <small>Backend execution time</small>
-          </div>
-        </article>
-
-        <article className="st-summary-card st-orange">
-          <div className="st-summary-icon"><ShieldCheck size={24} /></div>
-          <div>
-            <span>Security Checks</span>
-            <strong>
-              {allResults.filter((item) => item.category === "Security").length || "—"}
-            </strong>
-            <small>Authentication configuration and route guards</small>
-          </div>
-        </article>
+      <section className="st-stat-grid">
+        {stats.map((stat) => (
+          <article className="st-card st-stat" key={stat.label}>
+            <span>{stat.label}</span>
+            <strong>{stat.value}</strong>
+            <small>{stat.note}</small>
+          </article>
+        ))}
       </section>
 
-      <section className="st-main-grid">
-        <article className="st-panel st-performance-panel">
-          <div className="st-panel-heading">
+      {/* -------------------- Chart and Summary -------------------- */}
+
+      <div className="st-main-grid">
+        <article className="st-card">
+          <div className="st-card-heading">
             <div>
-              <h2><Activity size={19} /> Performance Overview</h2>
-              <p>Measured execution times from the latest completed run.</p>
+              <h3>Performance overview</h3>
+              <p>Measured execution times from the latest run.</p>
             </div>
-            <span className="st-live-label">Actual run data</span>
+            <span className="st-count">
+              {performanceData.length} measurements
+            </span>
           </div>
 
           {performanceData.length ? (
             <div className="st-chart">
               <ResponsiveContainer width="100%" height="100%">
-                <AreaChart data={performanceData}>
-                  <CartesianGrid strokeDasharray="3 3" />
-                  <XAxis dataKey="sample" tickFormatter={(value) => `#${value}`} />
-                  <YAxis />
+                <AreaChart
+                  data={performanceData}
+                  margin={{ top: 8, right: 8, left: -16, bottom: 0 }}
+                >
+                  <CartesianGrid
+                    stroke="#edf1ec"
+                    strokeDasharray="3 3"
+                    vertical={false}
+                  />
+                  <XAxis
+                    dataKey="sample"
+                    tickFormatter={(value) => `#${value}`}
+                    tick={{ fontSize: 10, fill: "#7a918b" }}
+                    axisLine={{ stroke: "#e2e9e1" }}
+                    tickLine={false}
+                  />
+                  <YAxis
+                    tick={{ fontSize: 10, fill: "#7a918b" }}
+                    axisLine={false}
+                    tickLine={false}
+                  />
                   <Tooltip
                     labelFormatter={(value) => `Test ${value}`}
                     formatter={(value, _name, item) => [
-                      `${Number(value).toFixed(2)} ms`,
+                      formatMs(Number(value)),
                       item?.payload?.name || "Duration",
                     ]}
                   />
                   <Area
                     type="monotone"
                     dataKey="duration"
-                    stroke="#7047eb"
-                    fill="#e9e2ff"
+                    stroke="#258773"
+                    fill="#eaf5ef"
                     strokeWidth={2}
                   />
                 </AreaChart>
               </ResponsiveContainer>
             </div>
           ) : (
-            <div className="st-empty-chart">
-              <Activity size={34} />
-              <strong>No test measurements yet</strong>
-              <p>Click Run Full Diagnostics to execute the complete automated suite.</p>
+            <div className="st-empty">
+              <h3>No measurements yet</h3>
+              <p>Run full diagnostics to measure performance.</p>
             </div>
           )}
-          <div className="st-chart-footer">
-            <span><span className="st-legend-dot" /> Test execution duration</span>
-            <span>{performanceData.length} measurements</span>
-          </div>
         </article>
 
-        <article className="st-panel st-diagnostics-panel">
-          <div className="st-panel-heading">
+        <article className="st-card">
+          <div className="st-card-heading">
             <div>
-              <h2><ShieldCheck size={19} /> Latest Run Summary</h2>
-              <p>Results returned by the backend and browser checks.</p>
+              <h3>Latest run summary</h3>
+              <p>Backend and browser check results.</p>
             </div>
           </div>
-          <div className="st-diagnostic-list">
-            {[
-              ["Passed", summary.passed, CheckCircle2, "st-green-icon"],
-              ["Failed", summary.failed, XCircle, "st-red-icon"],
-              ["Executed", summary.total, Activity, ""],
-            ].map(([label, value, Icon, className]) => (
-              <div className="st-diagnostic-row" key={label}>
-                <div className="st-diagnostic-icon"><Icon size={18} /></div>
-                <div className="st-diagnostic-info">
-                  <strong>{label}</strong>
-                  <small>{label === "Executed" ? "Automated checks completed" : "Current run result count"}</small>
-                </div>
-                <strong className={className}>{value}</strong>
-              </div>
-            ))}
-          </div>
-          <div className="st-diagnostic-footer">
-            {suite
-              ? `Backend status: ${suite.status}`
-              : "No completed diagnostics in this session."}
-          </div>
-          {lastRun && <div className="st-last-run">Last run: {lastRun}</div>}
-        </article>
-      </section>
 
-      <section className="st-panel st-categories-panel">
-        <div className="st-panel-heading">
-          <div>
-            <h2><CheckCircle2 size={19} /> Complete Test Results</h2>
+          <div className="st-details">
             <p>
-              Every row below is an executed check. A category with no result has not been
-              represented as passed.
+              <span>Passed</span>
+              <strong>{passedCount}</strong>
+            </p>
+            <p>
+              <span>Failed</span>
+              <strong>{failedCount}</strong>
+            </p>
+            <p>
+              <span>Executed</span>
+              <strong>{totalCount}</strong>
+            </p>
+            <p>
+              <span>Backend status</span>
+              <strong>
+                {suite?.status || (backendMissing ? "Did not run" : "Not run")}
+              </strong>
+            </p>
+            <p>
+              <span>Last run</span>
+              <strong>{lastRun || "—"}</strong>
             </p>
           </div>
-          <span className="st-category-progress">
-            {summary.total ? `${summary.passed}/${summary.total} passed` : "Awaiting run"}
+        </article>
+      </div>
+
+      {/* -------------------- Results -------------------- */}
+
+      <section className="st-results">
+        <div className="st-card-heading">
+          <div>
+            <h3>Complete test results</h3>
+            <p>Every row below is an executed check.</p>
+          </div>
+          <span className="st-count">
+            {totalCount ? `${passedCount}/${totalCount} passed` : "Awaiting run"}
           </span>
         </div>
 
         {!allResults.length ? (
-          <div className="st-empty-chart">
-            <ShieldCheck size={34} />
-            <strong>Testing suite is ready</strong>
-            <p>Press Run Full Diagnostics. Backend checks and current-page browser checks will run and the statistics will update here.</p>
+          <div className="st-empty">
+            <h3>{loading ? "Running tests..." : "Testing suite is ready"}</h3>
+            <p>
+              Backend checks and current-page browser checks will appear here.
+            </p>
           </div>
         ) : (
-          <div className="st-category-list">
+          <div className="st-category-grid">
             {groupedResults.map(({ category, results }) => {
-              const passed = results.filter((item) => item.status === "passed").length;
-              const failed = results.length - passed;
+              const passed = results.filter(
+                (item) => item.status === "passed"
+              ).length;
+              const allPassed = passed === results.length;
+
               return (
-                <article className="st-category-card" key={category}>
-                  <div className="st-category-top">
-                    <div className="st-category-title">
-                      <div className="st-category-icon"><Activity size={20} /></div>
-                      <div>
-                        <h3>{category}</h3>
-                        <p>{results.length} checks executed · {passed} passed · {failed} failed</p>
-                      </div>
+                <article className="st-card" key={category}>
+                  <div className="st-card-heading">
+                    <div>
+                      <h3>{category}</h3>
+                      <p>
+                        {passed} of {results.length} passed
+                      </p>
                     </div>
-                    <span className={`st-status ${failed ? "st-failed" : "st-passed"}`}>
-                      {failed ? "Issues Found" : "Passed"}
+                    <span
+                      className={`st-status ${allPassed ? "st-passed" : "st-failed"}`}
+                    >
+                      {allPassed ? "Passed" : "Issues found"}
                     </span>
                   </div>
+
                   <div className="st-progress-track">
                     <div
                       className="st-progress-fill"
                       style={{ width: `${(passed / results.length) * 100}%` }}
                     />
                   </div>
-                  <div className="st-manual-test-list">
+
+                  <div className="st-test-list">
                     {results.map((item) => (
-                      <div className="st-manual-test-row st-automated-result" key={item.id}>
-                        <div className="st-manual-test-name">
-                          {item.status === "passed"
-                            ? <CheckCircle2 size={16} className="st-green-icon" />
-                            : <XCircle size={16} className="st-red-icon" />}
-                          <div>
-                            <strong>{item.title}</strong>
-                            <small>{item.message}</small>
-                            {item.metrics && Object.keys(item.metrics).length > 0 && (
-                              <small className="st-metrics-line">
-                                {Object.entries(item.metrics)
-                                  .filter(([, value]) => ["string", "number", "boolean"].includes(typeof value))
-                                  .map(([key, value]) => `${key.replaceAll("_", " ")}: ${value}`)
-                                  .join(" · ")}
-                              </small>
-                            )}
-                          </div>
+                      <div className="st-test-row" key={item.id}>
+                        <div className="st-test-info">
+                          <strong>{item.title}</strong>
+                          <small>{item.message}</small>
+                          {formatMetrics(item.metrics) && (
+                            <small>{formatMetrics(item.metrics)}</small>
+                          )}
                         </div>
-                        <div className="st-manual-actions">
-                          <span className={`st-status ${item.status === "passed" ? "st-passed" : "st-failed"}`}>
+
+                        <div className="st-test-result">
+                          <span
+                            className={`st-status ${
+                              item.status === "passed" ? "st-passed" : "st-failed"
+                            }`}
+                          >
                             {item.status}
                           </span>
                           <small>{formatMs(item.duration_ms)}</small>
@@ -489,15 +518,12 @@ export default function SystemTesting() {
       </section>
 
       {suite?.limitations?.length > 0 && (
-        <section className="st-panel st-limitations-panel">
-          <div className="st-panel-heading">
-            <div>
-              <h2><AlertTriangle size={19} /> Checks Requiring Controlled Manual Testing</h2>
-              <p>These are intentionally not reported as automated passes.</p>
-            </div>
-          </div>
+        <section className="st-note">
+          <strong>Checks requiring controlled manual testing</strong>
           <ul>
-            {suite.limitations.map((item, index) => <li key={index}>{item}</li>)}
+            {suite.limitations.map((item, index) => (
+              <li key={index}>{item}</li>
+            ))}
           </ul>
         </section>
       )}

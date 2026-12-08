@@ -1,16 +1,4 @@
-
-import { useCallback, useEffect, useMemo, useState } from "react";
-import {
-  Activity,
-  AlertTriangle,
-  CalendarDays,
-  CheckCircle2,
-  RefreshCw,
-  Search,
-  ShieldAlert,
-  Wrench,
-  XCircle,
-} from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import {
   Bar,
@@ -32,20 +20,39 @@ import {
 
 import "./ResourceOptimization.css";
 
-function extractArray(value, keys = []) {
+/* -------------------- Constants -------------------- */
+
+const RESOURCE_TYPES = [
+  "Audio",
+  "Lighting",
+  "Furniture",
+  "Catering",
+  "Decoration",
+  "Photography",
+  "Video",
+  "Other",
+];
+
+const EMPTY_CONFLICTS = {
+  resource_conflicts: [],
+  venue_conflicts: [],
+};
+
+/* -------------------- Helpers -------------------- */
+
+function getArray(value, keys = []) {
   if (Array.isArray(value)) return value;
+  if (Array.isArray(value?.data)) return value.data;
 
   for (const key of keys) {
-    if (Array.isArray(value?.[key])) {
-      return value[key];
-    }
+    if (Array.isArray(value?.[key])) return value[key];
+    if (Array.isArray(value?.data?.[key])) return value.data[key];
   }
 
   return [];
 }
 
-function todayString() {
-  const date = new Date();
+function toDateString(date) {
   const year = date.getFullYear();
   const month = String(date.getMonth() + 1).padStart(2, "0");
   const day = String(date.getDate()).padStart(2, "0");
@@ -57,19 +64,13 @@ function addDays(dateString, days) {
   const date = new Date(`${dateString}T12:00:00`);
   date.setDate(date.getDate() + days);
 
-  const year = date.getFullYear();
-  const month = String(date.getMonth() + 1).padStart(2, "0");
-  const day = String(date.getDate()).padStart(2, "0");
-
-  return `${year}-${month}-${day}`;
+  return toDateString(date);
 }
 
 function formatPercent(value) {
   const number = Number(value);
 
-  if (!Number.isFinite(number)) return "0%";
-
-  return `${number.toFixed(1)}%`;
+  return Number.isFinite(number) ? `${number.toFixed(1)}%` : "0%";
 }
 
 function formatDateTime(value) {
@@ -77,7 +78,7 @@ function formatDateTime(value) {
 
   const date = new Date(value);
 
-  if (Number.isNaN(date.getTime())) return value;
+  if (Number.isNaN(date.getTime())) return String(value);
 
   return date.toLocaleString("en-IN", {
     dateStyle: "medium",
@@ -104,179 +105,194 @@ function getResourceStatus(resource) {
 }
 
 function StatusPill({ status }) {
-  const normalized = String(status || "").toLowerCase();
+  const tones = {
+    Available: "success",
+    Maintenance: "warning",
+    "Fully allocated": "warning",
+    Overbooked: "danger",
+    Unavailable: "danger",
+    "Resource conflict": "danger",
+    "Venue conflict": "danger",
+  };
 
-  let className = "ro-status";
-
-  if (
-    normalized.includes("overbook") ||
-    normalized.includes("unavailable")
-  ) {
-    className += " ro-status-danger";
-  } else if (
-    normalized.includes("maintenance") ||
-    normalized.includes("fully")
-  ) {
-    className += " ro-status-warning";
-  } else {
-    className += " ro-status-success";
-  }
-
-  return <span className={className}>{status}</span>;
+  return (
+    <span className={`ro-status ro-status-${tones[status] || "info"}`}>
+      {status}
+    </span>
+  );
 }
 
-export default function ResourceOptimization({ user }) {
+function Alert({ message, onDismiss }) {
+  return (
+    <div className="ro-alert" role="alert">
+      <span>{message}</span>
+
+      <button type="button" onClick={onDismiss} aria-label="Dismiss error">
+        ×
+      </button>
+    </div>
+  );
+}
+
+/* -------------------- Component -------------------- */
+
+export default function ResourceOptimization() {
   const [overview, setOverview] = useState(null);
   const [availability, setAvailability] = useState([]);
-  const [conflicts, setConflicts] = useState({
-    resource_conflicts: [],
-    venue_conflicts: [],
-  });
+  const [conflicts, setConflicts] = useState(EMPTY_CONFLICTS);
   const [events, setEvents] = useState([]);
+  const [failed, setFailed] = useState({});
 
-  const [startDate, setStartDate] = useState(todayString());
-  const [endDate, setEndDate] = useState(
-    addDays(todayString(), 7)
+  const [startDate, setStartDate] = useState(() => toDateString(new Date()));
+  const [endDate, setEndDate] = useState(() =>
+    addDays(toDateString(new Date()), 7)
   );
 
   const [search, setSearch] = useState("");
   const [selectedEvent, setSelectedEvent] = useState("");
   const [resourceType, setResourceType] = useState("");
-  const [quantity, setQuantity] = useState(1);
+  const [quantity, setQuantity] = useState("1");
 
   const [recommendations, setRecommendations] = useState(null);
 
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
-  const [recommendationLoading, setRecommendationLoading] =
-    useState(false);
+  const [recommendationLoading, setRecommendationLoading] = useState(false);
   const [error, setError] = useState("");
-  const [recommendationError, setRecommendationError] =
-    useState("");
+  const [recommendationError, setRecommendationError] = useState("");
 
-  const loadData = useCallback(async (isRefresh = false) => {
-    if (isRefresh) {
-      setRefreshing(true);
-    } else {
-      setLoading(true);
-    }
+  // Ignores slow responses from an older date range.
+  const latestRequest = useRef(0);
 
+  const validRange = Boolean(startDate && endDate && startDate <= endDate);
+
+  /* -------------------- Load Data -------------------- */
+
+  const loadData = useCallback(async () => {
+    if (!validRange) return;
+
+    const requestId = ++latestRequest.current;
+
+    setRefreshing(true);
     setError("");
 
-    try {
-      const start_datetime = `${startDate}T00:00:00`;
-      const end_datetime = `${endDate}T23:59:59`;
+    const range = {
+      start_datetime: `${startDate}T00:00:00`,
+      end_datetime: `${endDate}T23:59:59`,
+    };
 
-      const results = await Promise.allSettled([
+    const [overviewResult, availabilityResult, conflictResult, eventsResult] =
+      await Promise.allSettled([
         getResourceOptimizationOverview(),
-        getResourceAvailability({
-          start_datetime,
-          end_datetime,
-        }),
-        getResourceOptimizationConflicts({
-          start_datetime,
-          end_datetime,
-        }),
+        getResourceAvailability(range),
+        getResourceOptimizationConflicts(range),
         getEvents(),
       ]);
 
-      const [overviewResult, availabilityResult, conflictResult, eventsResult] =
-        results;
+    if (requestId !== latestRequest.current) return;
 
-      if (overviewResult.status === "fulfilled") {
-        setOverview(overviewResult.value);
-      } else {
-        throw overviewResult.reason;
-      }
+    const nextFailed = {
+      overview: overviewResult.status === "rejected",
+      availability: availabilityResult.status === "rejected",
+      conflicts: conflictResult.status === "rejected",
+      events: eventsResult.status === "rejected",
+    };
 
-      if (availabilityResult.status === "fulfilled") {
-        setAvailability(
-          extractArray(
-            availabilityResult.value,
-            ["resources", "items", "data"]
-          )
-        );
-      } else {
-        setAvailability([]);
-      }
+    setFailed(nextFailed);
 
-      if (conflictResult.status === "fulfilled") {
-        setConflicts(conflictResult.value || {
-          resource_conflicts: [],
-          venue_conflicts: [],
-        });
-      } else {
-        setConflicts({
-          resource_conflicts: [],
-          venue_conflicts: [],
-        });
-      }
+    setOverview(nextFailed.overview ? null : overviewResult.value);
 
-      if (eventsResult.status === "fulfilled") {
-        setEvents(
-          extractArray(
-            eventsResult.value,
-            ["events", "items", "data"]
-          )
-        );
-      } else {
-        setEvents([]);
-      }
-    } catch (err) {
+    setAvailability(
+      nextFailed.availability
+        ? []
+        : getArray(availabilityResult.value, ["resources", "items"])
+    );
+
+    setConflicts(
+      nextFailed.conflicts
+        ? EMPTY_CONFLICTS
+        : conflictResult.value || EMPTY_CONFLICTS
+    );
+
+    setEvents(
+      nextFailed.events
+        ? []
+        : getArray(eventsResult.value, ["events", "items"])
+    );
+
+    const failedNames = Object.keys(nextFailed).filter(
+      (key) => nextFailed[key]
+    );
+
+    if (failedNames.length > 0) {
       setError(
-        err?.message ||
-        "Unable to load resource optimization data."
+        `Unable to load: ${failedNames.join(", ")}. Check the backend and refresh.`
       );
-    } finally {
-      setLoading(false);
-      setRefreshing(false);
     }
-  }, [startDate, endDate]);
+
+    setLoading(false);
+    setRefreshing(false);
+  }, [startDate, endDate, validRange]);
 
   useEffect(() => {
     loadData();
   }, [loadData]);
 
-  const summary = overview?.summary || {};
+  /* -------------------- Derived Data -------------------- */
 
-  const chartData = useMemo(() => {
-    return extractArray(overview, ["resources"])
-      .map((resource) => ({
-        name: resource.name || "Resource",
-        utilization: Number(
-          resource.utilization_percentage || 0
-        ),
-      }))
-      .sort((a, b) => b.utilization - a.utilization)
-      .slice(0, 8);
-  }, [overview]);
+  const summary = overview?.summary || {};
+  const statValue = (value) => (failed.overview ? "—" : value ?? 0);
+
+  const chartData = useMemo(
+    () =>
+      getArray(overview, ["resources"])
+        .map((resource) => ({
+          name: resource.name || "Resource",
+          utilization: Number(resource.utilization_percentage || 0),
+        }))
+        .sort((a, b) => b.utilization - a.utilization)
+        .slice(0, 8),
+    [overview]
+  );
 
   const filteredAvailability = useMemo(() => {
     const term = search.trim().toLowerCase();
 
-    return availability.filter((resource) => {
-      if (!term) return true;
+    if (!term) return availability;
 
-      return (
+    return availability.filter(
+      (resource) =>
         String(resource.name || "").toLowerCase().includes(term) ||
         String(resource.type || "").toLowerCase().includes(term)
-      );
-    });
+    );
   }, [availability, search]);
 
-  const resourceConflicts = extractArray(conflicts, [
-    "resource_conflicts",
+  const unusedResources = getArray(overview, ["unused_resources"]);
+
+  const allConflicts = [
+    ...getArray(conflicts, ["resource_conflicts"]).map((conflict) => ({
+      ...conflict,
+      label: "Resource conflict",
+      title: conflict.resource_name,
+    })),
+    ...getArray(conflicts, ["venue_conflicts"]).map((conflict) => ({
+      ...conflict,
+      label: "Venue conflict",
+      title: conflict.venue_name,
+    })),
+  ];
+
+  const resourceRecommendations = getArray(recommendations, [
+    "resource_recommendations",
   ]);
 
-  const venueConflicts = extractArray(conflicts, [
-    "venue_conflicts",
+  const venueRecommendations = getArray(recommendations, [
+    "venue_recommendations",
   ]);
 
-  const unusedResources = extractArray(overview, [
-    "unused_resources",
-  ]);
+  /* -------------------- Recommendations -------------------- */
 
-  const handleRecommendations = async (event) => {
+  async function handleRecommendations(event) {
     event.preventDefault();
 
     setRecommendationError("");
@@ -284,576 +300,465 @@ export default function ResourceOptimization({ user }) {
     setRecommendationLoading(true);
 
     try {
-      const payload = {
+      const result = await getResourceRecommendations({
         event_id: selectedEvent || null,
-        required_resource_types: resourceType
-          ? [resourceType]
-          : [],
+        required_resource_types: resourceType ? [resourceType] : [],
         quantity_per_resource: Number(quantity),
-      };
+      });
 
-      const result = await getResourceRecommendations(payload);
       setRecommendations(result);
     } catch (err) {
       setRecommendationError(
-        err?.message ||
-        "Unable to generate resource recommendations."
+        err?.message || "Unable to generate resource recommendations."
       );
     } finally {
       setRecommendationLoading(false);
     }
-  };
-
-  const resourceRecommendationList = extractArray(
-    recommendations,
-    ["resource_recommendations"]
-  );
-
-  const venueRecommendationList = extractArray(
-    recommendations,
-    ["venue_recommendations"]
-  );
-
-  if (loading) {
-    return (
-      <main className="ro-page">
-        <div className="ro-loading">
-          <RefreshCw size={22} className="ro-spin" />
-          <p>Loading resource optimization...</p>
-        </div>
-      </main>
-    );
   }
 
+  /* -------------------- Render -------------------- */
+
   return (
-    <main className="ro-page">
-      <header className="ro-header">
-        <div>
-          <div className="ro-eyebrow">
-            <Activity size={15} />
-            MILESTONE 4 · RESOURCE OPTIMIZATION
-          </div>
+    <section className="ro-page">
+      <header className="ro-page-header">
+        <p className="ro-eyebrow">RESOURCE OPTIMIZATION</p>
+        <h2>Resource Utilization</h2>
+        <p className="ro-subtitle">
+          Monitor inventory, detect scheduling conflicts, and find suitable
+          resources for your events.
+        </p>
+      </header>
 
-          <h2>Resource Utilization</h2>
+      {error && <Alert message={error} onDismiss={() => setError("")} />}
 
-          <p>
-            Monitor inventory, detect scheduling conflicts
-            and find suitable resources for your events.
-          </p>
-        </div>
+      {/* -------------------- Toolbar -------------------- */}
+
+      <section className="ro-toolbar">
+        <label>
+          <span>Start date</span>
+          <input
+            type="date"
+            value={startDate}
+            onChange={(event) => setStartDate(event.target.value)}
+          />
+        </label>
+
+        <label>
+          <span>End date</span>
+          <input
+            type="date"
+            min={startDate}
+            value={endDate}
+            onChange={(event) => setEndDate(event.target.value)}
+          />
+        </label>
 
         <button
           type="button"
-          className="ro-refresh"
-          onClick={() => loadData(true)}
-          disabled={refreshing}
+          className="ro-secondary-button"
+          onClick={loadData}
+          disabled={refreshing || !validRange}
         >
-          <RefreshCw
-            size={16}
-            className={refreshing ? "ro-spin" : ""}
-          />
           {refreshing ? "Refreshing..." : "Refresh"}
         </button>
-      </header>
 
-      {error && (
-        <div className="ro-alert ro-alert-danger">
-          <AlertTriangle size={18} />
-          <span>{error}</span>
-        </div>
-      )}
-
-      <section className="ro-filter-panel">
-        <div className="ro-filter-title">
-          <CalendarDays size={17} />
-          <strong>Availability date range</strong>
-        </div>
-
-        <div className="ro-date-fields">
-          <label>
-            <span>Start date</span>
-            <input
-              type="date"
-              value={startDate}
-              onChange={(event) =>
-                setStartDate(event.target.value)
-              }
-            />
-          </label>
-
-          <label>
-            <span>End date</span>
-            <input
-              type="date"
-              min={startDate}
-              value={endDate}
-              onChange={(event) =>
-                setEndDate(event.target.value)
-              }
-            />
-          </label>
-        </div>
-
-        <p>
-          Availability and conflict checks use this date range.
-          Overview utilization is based on existing event assignments.
+        <p className={validRange ? "ro-toolbar-note" : "ro-toolbar-error"}>
+          {validRange
+            ? "Availability and conflict checks use this date range. Overview utilization is based on existing event assignments."
+            : "Choose a start date and an end date that is on or after it."}
         </p>
       </section>
 
-      <section className="ro-stat-grid">
-        <article className="ro-stat-card">
-          <div className="ro-stat-icon ro-icon-green">
-            <Activity size={20} />
-          </div>
-          <span>Total resources</span>
-          <strong>{summary.total_resources ?? 0}</strong>
-          <small>
-            {summary.total_inventory_quantity ?? 0} total units
-          </small>
-        </article>
-
-        <article className="ro-stat-card">
-          <div className="ro-stat-icon ro-icon-blue">
-            <CheckCircle2 size={20} />
-          </div>
-          <span>Planned allocations</span>
-          <strong>{summary.planned_allocations ?? 0}</strong>
-          <small>
-            {formatPercent(
-              summary.planned_utilization_percentage
-            )} planned utilization
-          </small>
-        </article>
-
-        <article className="ro-stat-card">
-          <div className="ro-stat-icon ro-icon-orange">
-            <Wrench size={20} />
-          </div>
-          <span>Unused resources</span>
-          <strong>{summary.unused_resources_count ?? 0}</strong>
-          <small>Currently without assignments</small>
-        </article>
-
-        <article className="ro-stat-card">
-          <div className="ro-stat-icon ro-icon-red">
-            <ShieldAlert size={20} />
-          </div>
-          <span>Overbooked resources</span>
-          <strong>
-            {summary.overbooked_resources_count ?? 0}
-          </strong>
-          <small>Inventory allocation warnings</small>
-        </article>
-      </section>
-
-      <section className="ro-content-grid">
-        <article className="ro-panel ro-chart-panel">
-          <div className="ro-panel-heading">
-            <div>
-              <h3>Resource utilization</h3>
-              <p>Top resources by planned utilization</p>
-            </div>
-          </div>
-
-          {chartData.length === 0 ? (
-            <div className="ro-empty">
-              No resource utilization data available.
-            </div>
-          ) : (
-            <div className="ro-chart">
-              <ResponsiveContainer width="100%" height="100%">
-                <BarChart
-                  data={chartData}
-                  margin={{
-                    top: 8,
-                    right: 12,
-                    left: -18,
-                    bottom: 35,
-                  }}
-                >
-                  <CartesianGrid
-                    strokeDasharray="3 3"
-                    vertical={false}
-                  />
-                  <XAxis
-                    dataKey="name"
-                    angle={-25}
-                    textAnchor="end"
-                    interval={0}
-                    height={55}
-                    tick={{ fontSize: 11 }}
-                  />
-                  <YAxis
-                    tick={{ fontSize: 11 }}
-                    unit="%"
-                  />
-                  <Tooltip
-                    formatter={(value) => [
-                      `${Number(value).toFixed(1)}%`,
-                      "Utilization",
-                    ]}
-                  />
-                  <Bar
-                    dataKey="utilization"
-                    fill="#23866d"
-                    radius={[5, 5, 0, 0]}
-                    maxBarSize={42}
-                  />
-                </BarChart>
-              </ResponsiveContainer>
-            </div>
-          )}
-        </article>
-
-        <article className="ro-panel ro-unused-panel">
-          <div className="ro-panel-heading">
-            <div>
-              <h3>Unused resources</h3>
-              <p>Resources with no current assignments</p>
-            </div>
-            <span className="ro-count">
-              {unusedResources.length}
-            </span>
-          </div>
-
-          {unusedResources.length === 0 ? (
-            <div className="ro-empty">
-              No unused resources found.
-            </div>
-          ) : (
-            <div className="ro-unused-list">
-              {unusedResources.slice(0, 6).map((resource) => (
-                <div
-                  className="ro-unused-item"
-                  key={resource.id}
-                >
-                  <div>
-                    <strong>{resource.name}</strong>
-                    <span>{resource.type}</span>
-                  </div>
-                  <small>
-                    Qty: {resource.quantity ?? 0}
-                  </small>
-                </div>
-              ))}
-            </div>
-          )}
-        </article>
-      </section>
-
-      <section className="ro-panel">
-        <div className="ro-panel-heading ro-table-heading">
-          <div>
-            <h3>Resource availability</h3>
-            <p>
-              Inventory status during the selected date range
-            </p>
-          </div>
-
-          <label className="ro-search">
-            <Search size={16} />
-            <input
-              value={search}
-              onChange={(event) =>
-                setSearch(event.target.value)
-              }
-              placeholder="Search resources..."
-            />
-          </label>
+      {loading ? (
+        <div className="ro-empty ro-loading">
+          Loading resource optimization...
         </div>
+      ) : (
+        <>
+          {/* -------------------- Stats -------------------- */}
 
-        <div className="ro-table-wrap">
-          <table className="ro-table">
-            <thead>
-              <tr>
-                <th>Resource</th>
-                <th>Type</th>
-                <th>Total</th>
-                <th>Allocated</th>
-                <th>Available</th>
-                <th>Utilization</th>
-                <th>Status</th>
-              </tr>
-            </thead>
+          <section className="ro-stat-grid">
+            <article className="ro-card">
+              <span>Total resources</span>
+              <strong>{statValue(summary.total_resources)}</strong>
+              <small>
+                {statValue(summary.total_inventory_quantity)} total units
+              </small>
+            </article>
 
-            <tbody>
-              {filteredAvailability.map((resource) => (
-                <tr key={resource.id}>
-                  <td>
-                    <strong>{resource.name}</strong>
-                  </td>
-                  <td>{resource.type || "Other"}</td>
-                  <td>{resource.quantity ?? 0}</td>
-                  <td>{resource.allocated_quantity ?? 0}</td>
-                  <td>{resource.available_quantity ?? 0}</td>
-                  <td>
-                    <div className="ro-util-cell">
-                      <span>
-                        {formatPercent(
-                          resource.utilization_percentage
-                        )}
-                      </span>
-                      <div className="ro-util-track">
-                        <div
-                          className="ro-util-fill"
-                          style={{
-                            width: `${Math.min(
-                              Number(
-                                resource.utilization_percentage || 0
-                              ),
-                              100
-                            )}%`,
-                          }}
-                        />
-                      </div>
-                    </div>
-                  </td>
-                  <td>
-                    <StatusPill
-                      status={getResourceStatus(resource)}
-                    />
-                  </td>
-                </tr>
-              ))}
+            <article className="ro-card">
+              <span>Planned allocations</span>
+              <strong>{statValue(summary.planned_allocations)}</strong>
+              <small>
+                {failed.overview
+                  ? "—"
+                  : formatPercent(summary.planned_utilization_percentage)}{" "}
+                planned utilization
+              </small>
+            </article>
 
-              {filteredAvailability.length === 0 && (
-                <tr>
-                  <td colSpan="7" className="ro-empty-cell">
-                    No matching resources found.
-                  </td>
-                </tr>
+            <article className="ro-card">
+              <span>Unused resources</span>
+              <strong>{statValue(summary.unused_resources_count)}</strong>
+              <small>Currently without assignments</small>
+            </article>
+
+            <article className="ro-card">
+              <span>Overbooked resources</span>
+              <strong>{statValue(summary.overbooked_resources_count)}</strong>
+              <small>Inventory allocation warnings</small>
+            </article>
+          </section>
+
+          {/* -------------------- Chart and Unused -------------------- */}
+
+          <div className="ro-content-grid">
+            <article className="ro-panel">
+              <div className="ro-panel-heading">
+                <div>
+                  <h3>Utilization chart</h3>
+                  <p>Top resources by planned utilization</p>
+                </div>
+              </div>
+
+              {chartData.length === 0 ? (
+                <div className="ro-empty">
+                  No resource utilization data available.
+                </div>
+              ) : (
+                <div className="ro-chart">
+                  <ResponsiveContainer width="100%" height="100%">
+                    <BarChart
+                      data={chartData}
+                      margin={{ top: 8, right: 8, left: -16, bottom: 8 }}
+                    >
+                      <CartesianGrid
+                        stroke="#edf1ec"
+                        strokeDasharray="3 3"
+                        vertical={false}
+                      />
+                      <XAxis
+                        dataKey="name"
+                        angle={-25}
+                        textAnchor="end"
+                        interval={0}
+                        height={60}
+                        tick={{ fontSize: 10, fill: "#7a918b" }}
+                        axisLine={{ stroke: "#e2e9e1" }}
+                        tickLine={false}
+                      />
+                      <YAxis
+                        unit="%"
+                        tick={{ fontSize: 10, fill: "#7a918b" }}
+                        axisLine={false}
+                        tickLine={false}
+                      />
+                      <Tooltip
+                        cursor={{ fill: "#eaf5ef" }}
+                        formatter={(value) => [
+                          formatPercent(value),
+                          "Utilization",
+                        ]}
+                      />
+                      <Bar
+                        dataKey="utilization"
+                        fill="#258773"
+                        radius={[6, 6, 0, 0]}
+                        maxBarSize={40}
+                      />
+                    </BarChart>
+                  </ResponsiveContainer>
+                </div>
               )}
-            </tbody>
-          </table>
-        </div>
-      </section>
+            </article>
 
-      <section className="ro-panel">
-        <div className="ro-panel-heading">
-          <div>
-            <h3>Resource recommendations</h3>
-            <p>
-              Find available resources and suitable venues
-              for an event.
-            </p>
-          </div>
-        </div>
-
-        <form
-          className="ro-recommendation-form"
-          onSubmit={handleRecommendations}
-        >
-          <label>
-            <span>Event</span>
-            <select
-              value={selectedEvent}
-              onChange={(event) =>
-                setSelectedEvent(event.target.value)
-              }
-            >
-              <option value="">
-                Choose an event (optional)
-              </option>
-
-              {events.map((event) => (
-                <option
-                  key={event.id || event._id}
-                  value={event.id || event._id}
-                >
-                  {event.name || "Untitled event"}
-                </option>
-              ))}
-            </select>
-          </label>
-
-          <label>
-            <span>Resource type</span>
-            <select
-              value={resourceType}
-              onChange={(event) =>
-                setResourceType(event.target.value)
-              }
-            >
-              <option value="">All resource types</option>
-              <option value="Audio">Audio</option>
-              <option value="Lighting">Lighting</option>
-              <option value="Furniture">Furniture</option>
-              <option value="Catering">Catering</option>
-              <option value="Decoration">Decoration</option>
-              <option value="Photography">Photography</option>
-              <option value="Video">Video</option>
-              <option value="Other">Other</option>
-            </select>
-          </label>
-
-          <label>
-            <span>Quantity per resource</span>
-            <input
-              type="number"
-              min="1"
-              max="10000"
-              value={quantity}
-              onChange={(event) =>
-                setQuantity(event.target.value)
-              }
-            />
-          </label>
-
-          <button
-            type="submit"
-            className="ro-primary-button"
-            disabled={recommendationLoading}
-          >
-            {recommendationLoading
-              ? "Finding..."
-              : "Find recommendations"}
-          </button>
-        </form>
-
-        {recommendationError && (
-          <div className="ro-alert ro-alert-danger">
-            <AlertTriangle size={18} />
-            {recommendationError}
-          </div>
-        )}
-
-        {recommendations && (
-          <div className="ro-recommendation-results">
-            <h4>
-              Available resources (
-              {resourceRecommendationList.length})
-            </h4>
-
-            {resourceRecommendationList.length === 0 ? (
-              <p className="ro-empty">
-                No matching resources are available for this request.
-              </p>
-            ) : (
-              <div className="ro-recommendation-list">
-                {resourceRecommendationList.map((item) => (
-                  <div
-                    className="ro-recommendation-item"
-                    key={item.resource_id}
-                  >
-                    <div>
-                      <strong>{item.resource_name}</strong>
-                      <span>{item.resource_type}</span>
-                      <p>{item.reason}</p>
-                    </div>
-                    <StatusPill status="Available" />
-                  </div>
-                ))}
+            <article className="ro-panel">
+              <div className="ro-panel-heading">
+                <div>
+                  <h3>Unused resources</h3>
+                  <p>Resources with no current assignments</p>
+                </div>
+                <span className="ro-count">{unusedResources.length}</span>
               </div>
-            )}
 
-            <h4>
-              Available venues (
-              {venueRecommendationList.length})
-            </h4>
-
-            {venueRecommendationList.length === 0 ? (
-              <p className="ro-empty">
-                No available venues matched the event.
-              </p>
-            ) : (
-              <div className="ro-recommendation-list">
-                {venueRecommendationList.map((venue) => (
-                  <div
-                    className="ro-recommendation-item"
-                    key={venue.id}
-                  >
-                    <div>
-                      <strong>{venue.name}</strong>
+              {unusedResources.length === 0 ? (
+                <div className="ro-empty">No unused resources found.</div>
+              ) : (
+                <div className="ro-details ro-scroll">
+                  {unusedResources.map((resource, index) => (
+                    <p key={resource.id || resource._id || index}>
                       <span>
-                        Capacity: {venue.capacity ?? "Not specified"}
+                        <strong>{resource.name}</strong>
+                        {resource.type}
                       </span>
-                      <p>{venue.reason}</p>
-                    </div>
-                    <StatusPill status="Available" />
+                      <strong>Qty: {resource.quantity ?? 0}</strong>
+                    </p>
+                  ))}
+                </div>
+              )}
+            </article>
+          </div>
+
+          {/* -------------------- Availability -------------------- */}
+
+          <section className="ro-panel">
+            <div className="ro-panel-heading">
+              <div>
+                <h3>Resource availability</h3>
+                <p>Inventory status during the selected date range</p>
+              </div>
+
+              <input
+                type="search"
+                className="ro-search"
+                value={search}
+                onChange={(event) => setSearch(event.target.value)}
+                placeholder="Search resources..."
+                aria-label="Search resources"
+              />
+            </div>
+
+            <div className="ro-table-wrap">
+              <table className="ro-table">
+                <thead>
+                  <tr>
+                    <th>Resource</th>
+                    <th>Type</th>
+                    <th>Total</th>
+                    <th>Allocated</th>
+                    <th>Available</th>
+                    <th>Utilization</th>
+                    <th>Status</th>
+                  </tr>
+                </thead>
+
+                <tbody>
+                  {filteredAvailability.map((resource, index) => (
+                    <tr key={resource.id || resource._id || index}>
+                      <td>
+                        <strong>{resource.name}</strong>
+                      </td>
+                      <td>{resource.type || "Other"}</td>
+                      <td>{resource.quantity ?? 0}</td>
+                      <td>{resource.allocated_quantity ?? 0}</td>
+                      <td>{resource.available_quantity ?? 0}</td>
+                      <td>
+                        <div className="ro-util">
+                          <span>
+                            {formatPercent(resource.utilization_percentage)}
+                          </span>
+                          <div className="ro-util-track">
+                            <div
+                              className="ro-util-fill"
+                              style={{
+                                width: `${Math.min(
+                                  Number(
+                                    resource.utilization_percentage || 0
+                                  ),
+                                  100
+                                )}%`,
+                              }}
+                            />
+                          </div>
+                        </div>
+                      </td>
+                      <td>
+                        <StatusPill status={getResourceStatus(resource)} />
+                      </td>
+                    </tr>
+                  ))}
+
+                  {filteredAvailability.length === 0 && (
+                    <tr>
+                      <td colSpan="7" className="ro-empty-cell">
+                        {failed.availability
+                          ? "Availability could not be loaded."
+                          : "No matching resources found."}
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </section>
+
+          {/* -------------------- Recommendations -------------------- */}
+
+          <section className="ro-panel">
+            <div className="ro-panel-heading">
+              <div>
+                <h3>Resource recommendations</h3>
+                <p>Find available resources and suitable venues for an event.</p>
+              </div>
+            </div>
+
+            <form className="ro-form" onSubmit={handleRecommendations}>
+              <label>
+                Event
+                <select
+                  value={selectedEvent}
+                  onChange={(event) => setSelectedEvent(event.target.value)}
+                >
+                  <option value="">Choose an event (optional)</option>
+
+                  {events.map((event, index) => {
+                    const id = event.id || event._id;
+
+                    return (
+                      <option key={id || index} value={id}>
+                        {event.name ||
+                          event.title ||
+                          event.event_name ||
+                          "Untitled event"}
+                      </option>
+                    );
+                  })}
+                </select>
+              </label>
+
+              <label>
+                Resource type
+                <select
+                  value={resourceType}
+                  onChange={(event) => setResourceType(event.target.value)}
+                >
+                  <option value="">All resource types</option>
+
+                  {RESOURCE_TYPES.map((type) => (
+                    <option key={type} value={type}>
+                      {type}
+                    </option>
+                  ))}
+                </select>
+              </label>
+
+              <label>
+                Quantity per resource
+                <input
+                  type="number"
+                  min="1"
+                  max="10000"
+                  step="1"
+                  value={quantity}
+                  onChange={(event) => setQuantity(event.target.value)}
+                  required
+                />
+              </label>
+
+              <button
+                type="submit"
+                className="ro-primary-button"
+                disabled={recommendationLoading}
+              >
+                {recommendationLoading ? "Finding..." : "Find recommendations"}
+              </button>
+            </form>
+
+            {recommendationError && (
+              <Alert
+                message={recommendationError}
+                onDismiss={() => setRecommendationError("")}
+              />
+            )}
+
+            {recommendations && (
+              <div className="ro-results">
+                <h4>Available resources ({resourceRecommendations.length})</h4>
+
+                {resourceRecommendations.length === 0 ? (
+                  <div className="ro-empty">
+                    No matching resources are available for this request.
                   </div>
+                ) : (
+                  <div className="ro-card-grid">
+                    {resourceRecommendations.map((item, index) => (
+                      <article
+                        className="ro-card"
+                        key={item.resource_id || index}
+                      >
+                        <StatusPill status="Available" />
+                        <h5>{item.resource_name}</h5>
+                        <small>{item.resource_type}</small>
+                        <p>{item.reason}</p>
+                      </article>
+                    ))}
+                  </div>
+                )}
+
+                <h4>Available venues ({venueRecommendations.length})</h4>
+
+                {venueRecommendations.length === 0 ? (
+                  <div className="ro-empty">
+                    No available venues matched the event.
+                  </div>
+                ) : (
+                  <div className="ro-card-grid">
+                    {venueRecommendations.map((venue, index) => (
+                      <article className="ro-card" key={venue.id || index}>
+                        <StatusPill status="Available" />
+                        <h5>{venue.name}</h5>
+                        <small>
+                          Capacity: {venue.capacity ?? "Not specified"}
+                        </small>
+                        <p>{venue.reason}</p>
+                      </article>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+          </section>
+
+          {/* -------------------- Conflicts -------------------- */}
+
+          <section className="ro-panel">
+            <div className="ro-panel-heading">
+              <div>
+                <h3>Conflict detection</h3>
+                <p>
+                  Resource and venue scheduling conflicts in the selected date
+                  range.
+                </p>
+              </div>
+              <span className="ro-count">
+                {failed.conflicts ? "—" : allConflicts.length}
+              </span>
+            </div>
+
+            {failed.conflicts ? (
+              <div className="ro-empty">
+                Conflict check unavailable. Refresh to try again.
+              </div>
+            ) : allConflicts.length === 0 ? (
+              <div className="ro-success">
+                <strong>No conflicts detected</strong>
+                <p>No resource or venue overlaps were found in this date range.</p>
+              </div>
+            ) : (
+              <div className="ro-card-grid">
+                {allConflicts.map((conflict, index) => (
+                  <article className="ro-card" key={`${conflict.label}-${index}`}>
+                    <StatusPill status={conflict.label} />
+                    <h5>{conflict.title}</h5>
+                    <p>{conflict.message}</p>
+                    <small>
+                      {formatDateTime(conflict.overlap_start)} –{" "}
+                      {formatDateTime(conflict.overlap_end)}
+                    </small>
+                  </article>
                 ))}
               </div>
             )}
-          </div>
-        )}
-      </section>
+          </section>
 
-      <section className="ro-panel">
-        <div className="ro-panel-heading">
-          <div>
-            <h3>Conflict detection</h3>
-            <p>
-              Resource and venue scheduling conflicts
-              in the selected date range.
-            </p>
-          </div>
-          <span className="ro-count ro-count-danger">
-            {resourceConflicts.length + venueConflicts.length}
-          </span>
-        </div>
-
-        {resourceConflicts.length === 0 &&
-        venueConflicts.length === 0 ? (
-          <div className="ro-success-empty">
-            <CheckCircle2 size={22} />
-            <div>
-              <strong>No conflicts detected</strong>
-              <p>
-                No resource or venue overlaps were found
-                in this date range.
-              </p>
-            </div>
-          </div>
-        ) : (
-          <div className="ro-conflict-list">
-            {resourceConflicts.map((conflict, index) => (
-              <div
-                className="ro-conflict-item"
-                key={`resource-${index}`}
-              >
-                <AlertTriangle size={18} />
-                <div>
-                  <strong>
-                    {conflict.resource_name}
-                  </strong>
-                  <p>{conflict.message}</p>
-                  <small>
-                    {formatDateTime(conflict.overlap_start)}
-                    {" – "}
-                    {formatDateTime(conflict.overlap_end)}
-                  </small>
-                </div>
-              </div>
-            ))}
-
-            {venueConflicts.map((conflict, index) => (
-              <div
-                className="ro-conflict-item"
-                key={`venue-${index}`}
-              >
-                <XCircle size={18} />
-                <div>
-                  <strong>{conflict.venue_name}</strong>
-                  <p>{conflict.message}</p>
-                  <small>
-                    {formatDateTime(conflict.overlap_start)}
-                    {" – "}
-                    {formatDateTime(conflict.overlap_end)}
-                  </small>
-                </div>
-              </div>
-            ))}
-          </div>
-        )}
-      </section>
-
-      <p className="ro-footnote">
-        Utilization is calculated from the current event-resource
-        assignments. Your existing event model stores resource IDs
-        without allocation quantities, so each assignment is counted
-        as one unit. Verify quantities before making operational
-        allocation decisions.
-      </p>
-    </main>
+          <p className="ro-note">
+            Utilization is calculated from the current event-resource
+            assignments. Your existing event model stores resource IDs without
+            allocation quantities, so each assignment is counted as one unit.
+            Verify quantities before making operational allocation decisions.
+          </p>
+        </>
+      )}
+    </section>
   );
 }
