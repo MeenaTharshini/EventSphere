@@ -1,17 +1,4 @@
-
 import { useCallback, useEffect, useMemo, useState } from "react";
-import {
-  Package,
-  CheckCircle2,
-  Users,
-  Clock,
-  Plus,
-  Pencil,
-  Trash2,
-  Search,
-  X,
-  RefreshCw,
-} from "lucide-react";
 
 import {
   getResources,
@@ -20,9 +7,12 @@ import {
   deleteResource,
 } from "./api";
 
-import "./Resources.css";
+import "./Events.css"; // shared look: header, buttons, toolbar, cards, modal, form
+import "./Resources.css"; // resource-only extras
 
-const PAGE_SIZE = 5;
+/* -------------------- Constants -------------------- */
+
+const PAGE_SIZE = 6;
 
 const RESOURCE_TYPES = [
   "Audio",
@@ -35,11 +25,7 @@ const RESOURCE_TYPES = [
   "Other",
 ];
 
-const AVAILABILITY_STATUSES = [
-  "Available",
-  "Unavailable",
-  "Maintenance",
-];
+const AVAILABILITY_STATUSES = ["Available", "Unavailable", "Maintenance"];
 
 const EMPTY_FORM = {
   name: "",
@@ -53,52 +39,36 @@ const EMPTY_FORM = {
 /* -------------------- Helpers -------------------- */
 
 function getId(resource) {
-  const id =
-    resource?.id ??
-    resource?._id ??
-    resource?.resource_id;
-
+  const id = resource?.id ?? resource?._id ?? resource?.resource_id;
   return id == null ? "" : String(id);
 }
 
 function getArray(data) {
-  if (Array.isArray(data)) return data;
-  if (Array.isArray(data?.data)) return data.data;
-  if (Array.isArray(data?.resources)) return data.resources;
-  if (Array.isArray(data?.items)) return data.items;
-  if (Array.isArray(data?.data?.resources)) {
-    return data.data.resources;
-  }
+  const options = [
+    data,
+    data?.data,
+    data?.resources,
+    data?.items,
+    data?.data?.resources,
+  ];
 
-  return [];
+  return options.find(Array.isArray) ?? [];
 }
 
 function getErrorMessage(error, fallback) {
   const message = error?.message;
-
-  return typeof message === "string" && message.trim()
-    ? message
-    : fallback;
-}
-
-function normalizeAvailability(value) {
-  const normalized = String(value ?? "Available")
-    .trim()
-    .toLowerCase();
-
-  if (normalized === "available") return "Available";
-  if (normalized === "unavailable") return "Unavailable";
-  if (normalized === "maintenance") return "Maintenance";
-
-  return "Available";
+  return typeof message === "string" && message.trim() ? message : fallback;
 }
 
 function getStatus(resource) {
-  return normalizeAvailability(resource?.availability_status);
-}
+  const value = String(resource?.availability_status ?? "")
+    .trim()
+    .toLowerCase();
 
-function getStatusClass(status) {
-  return status.toLowerCase().replace(/\s+/g, "-");
+  if (value === "unavailable") return "Unavailable";
+  if (value === "maintenance") return "Maintenance";
+
+  return "Available";
 }
 
 function formatMoney(value) {
@@ -115,60 +85,42 @@ function getResourceName(resource) {
   return resource?.name ?? "Unnamed resource";
 }
 
-function StatCard({ icon: Icon, label, value, color, detail }) {
-  return (
-    <article className={`resource-stat resource-stat-${color}`}>
-      <span className="resource-stat-icon" aria-hidden="true">
-        <Icon size={19} />
-      </span>
+/* -------------------- Resources component -------------------- */
 
-      <div className="resource-stat-content">
-        <p>{label}</p>
-        <strong>{value.toLocaleString("en-IN")}</strong>
-        <small>{detail}</small>
-      </div>
-    </article>
-  );
-}
-
-/* -------------------- Resources Component -------------------- */
-
-export default function Resources({ user, onLogout }) {
+export default function Resources({ user }) {
   const [resources, setResources] = useState([]);
   const [form, setForm] = useState({ ...EMPTY_FORM });
 
   const [editingId, setEditingId] = useState(null);
+  const [showForm, setShowForm] = useState(false);
+
   const [search, setSearch] = useState("");
   const [typeFilter, setTypeFilter] = useState("All");
   const [statusFilter, setStatusFilter] = useState("All");
+  const [page, setPage] = useState(1);
 
   const [error, setError] = useState("");
-  const [notice, setNotice] = useState("");
+  const [formError, setFormError] = useState("");
+  const [success, setSuccess] = useState("");
 
-  const [showForm, setShowForm] = useState(false);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [deletingId, setDeletingId] = useState(null);
 
-  const [page, setPage] = useState(1);
+  const role = String(user?.role ?? user?.user?.role ?? "")
+    .trim()
+    .toLowerCase();
 
-  const userRole = String(user?.role ?? "Member").trim().toLowerCase();
+  const canManage = ["admin", "administrator", "organizer"].includes(role);
 
-  const canManageResources = [
-    "admin",
-    "administrator",
-    "organizer",
-  ].includes(userRole);
-
-  /* -------------------- Load Resources -------------------- */
+  /* -------------------- Load -------------------- */
 
   const loadResources = useCallback(async () => {
     setLoading(true);
     setError("");
 
     try {
-      const result = await getResources();
-      setResources(getArray(result));
+      setResources(getArray(await getResources()));
     } catch (err) {
       setError(
         getErrorMessage(
@@ -185,58 +137,40 @@ export default function Resources({ user, onLogout }) {
     loadResources();
   }, [loadResources]);
 
-  /* -------------------- Statistics -------------------- */
+  /* -------------------- Stats, search and filters -------------------- */
 
-  const stats = useMemo(() => {
-    return {
+  const stats = useMemo(
+    () => ({
       total: resources.length,
-
-      available: resources.filter(
-        (resource) => getStatus(resource) === "Available"
-      ).length,
-
-      unavailable: resources.filter(
-        (resource) => getStatus(resource) === "Unavailable"
-      ).length,
-
-      maintenance: resources.filter(
-        (resource) => getStatus(resource) === "Maintenance"
-      ).length,
-    };
-  }, [resources]);
-
-  /* -------------------- Search and Filters -------------------- */
+      available: resources.filter((item) => getStatus(item) === "Available").length,
+      unavailable: resources.filter((item) => getStatus(item) === "Unavailable").length,
+      maintenance: resources.filter((item) => getStatus(item) === "Maintenance").length,
+    }),
+    [resources]
+  );
 
   const filteredResources = useMemo(() => {
     const query = search.trim().toLowerCase();
 
     return resources.filter((resource) => {
-      const matchesSearch = [
-        getId(resource),
-        resource?.name,
-        resource?.type,
-        resource?.description,
-        resource?.availability_status,
-      ].some((value) =>
-        String(value ?? "").toLowerCase().includes(query)
-      );
+      const matchesSearch =
+        !query ||
+        [
+          resource?.name,
+          resource?.type,
+          resource?.description,
+          resource?.availability_status,
+        ].some((value) => String(value ?? "").toLowerCase().includes(query));
 
-      const matchesType =
-        typeFilter === "All" || resource?.type === typeFilter;
-
+      const matchesType = typeFilter === "All" || resource?.type === typeFilter;
       const matchesStatus =
-        statusFilter === "All" ||
-        getStatus(resource) === statusFilter;
+        statusFilter === "All" || getStatus(resource) === statusFilter;
 
       return matchesSearch && matchesType && matchesStatus;
     });
   }, [resources, search, typeFilter, statusFilter]);
 
-  const totalPages = Math.max(
-    1,
-    Math.ceil(filteredResources.length / PAGE_SIZE)
-  );
-
+  const totalPages = Math.max(1, Math.ceil(filteredResources.length / PAGE_SIZE));
   const currentPage = Math.min(page, totalPages);
 
   const pageResources = filteredResources.slice(
@@ -244,17 +178,19 @@ export default function Resources({ user, onLogout }) {
     currentPage * PAGE_SIZE
   );
 
-  useEffect(() => {
-    setPage((previous) => Math.min(previous, totalPages));
-  }, [totalPages]);
+  /* -------------------- Form helpers -------------------- */
 
-  /* -------------------- Form Helpers -------------------- */
+  function updateField(field, value) {
+    setForm((previous) => ({ ...previous, [field]: value }));
+    setFormError("");
+  }
 
   function openAddForm() {
     setEditingId(null);
     setForm({ ...EMPTY_FORM });
+    setFormError("");
     setError("");
-    setNotice("");
+    setSuccess("");
     setShowForm(true);
   }
 
@@ -267,20 +203,17 @@ export default function Resources({ user, onLogout }) {
     }
 
     setEditingId(id);
-
     setForm({
       name: resource?.name ?? "",
-      type: RESOURCE_TYPES.includes(resource?.type)
-        ? resource.type
-        : "Other",
+      type: RESOURCE_TYPES.includes(resource?.type) ? resource.type : "Other",
       description: resource?.description ?? "",
       quantity: String(resource?.quantity ?? 1),
       unit_cost: String(resource?.unit_cost ?? 0),
       availability_status: getStatus(resource),
     });
-
+    setFormError("");
     setError("");
-    setNotice("");
+    setSuccess("");
     setShowForm(true);
   }
 
@@ -290,46 +223,31 @@ export default function Resources({ user, onLogout }) {
     setShowForm(false);
     setEditingId(null);
     setForm({ ...EMPTY_FORM });
-    setError("");
+    setFormError("");
   }
 
-  function handleChange(event) {
-    const { name, value } = event.target;
-
-    setForm((previous) => ({
-      ...previous,
-      [name]: value,
-    }));
+  function resetFilters() {
+    setSearch("");
+    setTypeFilter("All");
+    setStatusFilter("All");
+    setPage(1);
   }
 
   /* -------------------- Validation -------------------- */
 
   function validateForm() {
-    if (!form.name.trim()) {
-      return "Please enter a resource name.";
-    }
+    const quantity = Number(form.quantity);
+    const unitCost = Number(form.unit_cost);
 
-    if (form.name.trim().length > 150) {
-      return "The resource name cannot exceed 150 characters.";
-    }
+    if (!form.name.trim()) return "Please enter a resource name.";
+    if (form.name.trim().length > 150) return "The resource name cannot exceed 150 characters.";
+    if (!RESOURCE_TYPES.includes(form.type)) return "Please select a valid resource type.";
 
-    if (!RESOURCE_TYPES.includes(form.type)) {
-      return "Please select a valid resource type.";
-    }
-
-    if (
-      form.quantity.trim() === "" ||
-      !Number.isSafeInteger(Number(form.quantity)) ||
-      Number(form.quantity) < 0
-    ) {
+    if (form.quantity.trim() === "" || !Number.isSafeInteger(quantity) || quantity < 0) {
       return "Quantity must be a non-negative whole number.";
     }
 
-    if (
-      form.unit_cost.trim() === "" ||
-      !Number.isFinite(Number(form.unit_cost)) ||
-      Number(form.unit_cost) < 0
-    ) {
+    if (form.unit_cost.trim() === "" || !Number.isFinite(unitCost) || unitCost < 0) {
       return "Please enter a valid non-negative unit cost.";
     }
 
@@ -337,30 +255,27 @@ export default function Resources({ user, onLogout }) {
       return "Please select a valid availability status.";
     }
 
-    if (form.description.length > 1000) {
-      return "The description is too long.";
-    }
+    if (form.description.length > 1000) return "The description is too long.";
 
     return "";
   }
 
-  /* -------------------- Create / Update -------------------- */
+  /* -------------------- Create / update -------------------- */
 
   async function handleSubmit(event) {
     event.preventDefault();
 
-    setError("");
-    setNotice("");
+    if (saving) return;
 
-    if (!canManageResources) {
-      setError("You do not have permission to manage resources.");
+    if (!canManage) {
+      setFormError("You do not have permission to manage resources.");
       return;
     }
 
-    const validationError = validateForm();
+    const message = validateForm();
 
-    if (validationError) {
-      setError(validationError);
+    if (message) {
+      setFormError(message);
       return;
     }
 
@@ -374,14 +289,15 @@ export default function Resources({ user, onLogout }) {
     };
 
     setSaving(true);
+    setFormError("");
 
     try {
       if (editingId !== null) {
         await updateResource(editingId, payload);
-        setNotice("Resource updated successfully.");
+        setSuccess("Resource updated successfully.");
       } else {
         await createResource(payload);
-        setNotice("Resource added successfully.");
+        setSuccess("Resource added successfully.");
       }
 
       setShowForm(false);
@@ -391,11 +307,8 @@ export default function Resources({ user, onLogout }) {
 
       await loadResources();
     } catch (err) {
-      setError(
-        getErrorMessage(
-          err,
-          "Unable to save the resource. Check the form and backend."
-        )
+      setFormError(
+        getErrorMessage(err, "Unable to save the resource. Check the form and backend.")
       );
     } finally {
       setSaving(false);
@@ -405,7 +318,7 @@ export default function Resources({ user, onLogout }) {
   /* -------------------- Delete -------------------- */
 
   async function handleDelete(resource) {
-    if (!canManageResources) {
+    if (!canManage) {
       setError("You do not have permission to delete resources.");
       return;
     }
@@ -417,202 +330,335 @@ export default function Resources({ user, onLogout }) {
       return;
     }
 
-    const confirmed = window.confirm(
-      `Delete "${getResourceName(resource)}"? This action cannot be undone.`
-    );
-
-    if (!confirmed) return;
+    if (
+      !window.confirm(
+        `Delete "${getResourceName(resource)}"? This action cannot be undone.`
+      )
+    ) {
+      return;
+    }
 
     setError("");
-    setNotice("");
+    setSuccess("");
     setDeletingId(id);
 
     try {
       await deleteResource(id);
-
-      if (editingId === id) {
-        setShowForm(false);
-        setEditingId(null);
-        setForm({ ...EMPTY_FORM });
-      }
-
-      setNotice(`"${getResourceName(resource)}" was deleted.`);
+      setSuccess(`"${getResourceName(resource)}" was deleted.`);
       await loadResources();
     } catch (err) {
-      setError(
-        getErrorMessage(err, "Unable to delete the resource.")
-      );
+      setError(getErrorMessage(err, "Unable to delete the resource."));
     } finally {
       setDeletingId(null);
     }
   }
 
-  /* -------------------- Reset Filters -------------------- */
-
-  function resetFilters() {
-    setSearch("");
-    setTypeFilter("All");
-    setStatusFilter("All");
-    setPage(1);
-  }
-
-  const firstItem =
-    filteredResources.length === 0
-      ? 0
-      : (currentPage - 1) * PAGE_SIZE + 1;
-
-  const lastItem = Math.min(
-    currentPage * PAGE_SIZE,
-    filteredResources.length
-  );
-
   /* -------------------- Render -------------------- */
 
   return (
-    <section className="resource-page">
-      <header className="resource-header">
+    <section className="events-page resources-page">
+      <header className="events-page-header">
         <div>
-          <p className="resource-eyebrow">EVENTSPHERE WORKSPACE</p>
-          <h1>Resource Management</h1>
-          <p className="resource-subtitle">
-            Manage event resources, track availability, and keep your
-            inventory organized.
+          <p className="events-eyebrow">RESOURCE MANAGEMENT</p>
+          <h2>Resources</h2>
+          <p>
+            Manage event resources, track availability, and keep your inventory
+            organized.
           </p>
         </div>
 
-        {canManageResources && (
+        {canManage && (
           <button
             type="button"
-            className="resource-primary"
-            onClick={showForm ? closeForm : openAddForm}
+            className="events-primary-button"
+            onClick={openAddForm}
           >
-            {showForm ? <X size={16} /> : <Plus size={16} />}
-            {showForm ? "Cancel" : "Add resource"}
+            + Add resource
           </button>
         )}
       </header>
 
-      {notice && (
-        <div
-          className="resource-message resource-message-success"
-          role="status"
-        >
-          <CheckCircle2 size={18} />
-          <p>{notice}</p>
-          <button
-            type="button"
-            onClick={() => setNotice("")}
-            aria-label="Dismiss notification"
-          >
-            <X size={16} />
+      {error && (
+        <div className="events-alert events-alert-error" role="alert">
+          <span>{error}</span>
+          <button type="button" onClick={() => setError("")} aria-label="Dismiss error">
+            ×
           </button>
         </div>
       )}
 
-      {error && !showForm && (
-        <div
-          className="resource-message resource-message-error"
-          role="alert"
-        >
-          <X size={18} />
-          <p>{error}</p>
-          <button
-            type="button"
-            onClick={() => setError("")}
-            aria-label="Dismiss error"
-          >
-            <X size={16} />
+      {success && (
+        <div className="events-alert events-alert-success" role="status">
+          <span>{success}</span>
+          <button type="button" onClick={() => setSuccess("")} aria-label="Dismiss message">
+            ×
           </button>
         </div>
       )}
 
-      <section
-        className="resource-summary"
-        aria-label="Resource statistics"
-      >
-        <StatCard
-          icon={Package}
-          label="Total resources"
-          value={stats.total}
-          color="blue"
-          detail="Registered inventory"
-        />
+      {/* -------------------- Statistics -------------------- */}
 
-        <StatCard
-          icon={CheckCircle2}
-          label="Available"
-          value={stats.available}
-          color="green"
-          detail="Ready to use"
-        />
-
-        <StatCard
-          icon={Users}
-          label="Unavailable"
-          value={stats.unavailable}
-          color="red"
-          detail="Not available for use"
-        />
-
-        <StatCard
-          icon={Clock}
-          label="Maintenance"
-          value={stats.maintenance}
-          color="purple"
-          detail="Under maintenance"
-        />
+      <section className="resources-stats" aria-label="Resource statistics">
+        {[
+          ["Total resources", stats.total, "Registered inventory", ""],
+          ["Available", stats.available, "Ready to use", "available"],
+          ["Unavailable", stats.unavailable, "Not available for use", "unavailable"],
+          ["Maintenance", stats.maintenance, "Under maintenance", "maintenance"],
+        ].map(([label, value, detail, tone]) => (
+          <article className={`resources-stat ${tone}`} key={label}>
+            <span>{label}</span>
+            <strong>{value.toLocaleString("en-IN")}</strong>
+            <small>{detail}</small>
+          </article>
+        ))}
       </section>
 
-      {showForm && (
-        <section className="resource-form-panel">
-          <div className="resource-form-heading">
-            <div>
-              <p className="resource-eyebrow">
-                {editingId !== null
-                  ? "UPDATE INVENTORY"
-                  : "NEW INVENTORY ITEM"}
-              </p>
+      {/* -------------------- Toolbar -------------------- */}
 
-              <h2>
-                {editingId !== null
-                  ? "Edit resource"
-                  : "Add a new resource"}
-              </h2>
+      <section className="events-toolbar resources-toolbar">
+        <input
+          type="search"
+          value={search}
+          onChange={(event) => {
+            setSearch(event.target.value);
+            setPage(1);
+          }}
+          placeholder="Search resources..."
+          aria-label="Search resources"
+        />
 
-              <p>Enter the resource information below.</p>
-            </div>
+        <select
+          value={typeFilter}
+          onChange={(event) => {
+            setTypeFilter(event.target.value);
+            setPage(1);
+          }}
+          aria-label="Filter resources by type"
+        >
+          <option value="All">All types</option>
+          {RESOURCE_TYPES.map((type) => (
+            <option key={type} value={type}>
+              {type}
+            </option>
+          ))}
+        </select>
+
+        <select
+          value={statusFilter}
+          onChange={(event) => {
+            setStatusFilter(event.target.value);
+            setPage(1);
+          }}
+          aria-label="Filter resources by status"
+        >
+          <option value="All">All statuses</option>
+          {AVAILABILITY_STATUSES.map((status) => (
+            <option key={status} value={status}>
+              {status}
+            </option>
+          ))}
+        </select>
+
+        <div className="resources-toolbar-buttons">
+          <button
+            type="button"
+            className="events-secondary-button"
+            onClick={loadResources}
+            disabled={loading}
+          >
+            {loading ? "Refreshing..." : "Refresh"}
+          </button>
+
+          <button
+            type="button"
+            className="events-secondary-button"
+            onClick={resetFilters}
+          >
+            Reset
+          </button>
+        </div>
+      </section>
+
+      {/* -------------------- Resource cards -------------------- */}
+
+      {loading ? (
+        <div className="events-empty">Loading resources...</div>
+      ) : pageResources.length === 0 ? (
+        <div className="events-empty">
+          <h3>No resources found</h3>
+          <p>
+            {resources.length === 0
+              ? "Add a resource to get started."
+              : "Try another name or change your filters."}
+          </p>
+
+          {canManage && resources.length === 0 && (
+            <button
+              type="button"
+              className="events-primary-button"
+              onClick={openAddForm}
+            >
+              Add your first resource
+            </button>
+          )}
+        </div>
+      ) : (
+        <div className="events-grid">
+          {pageResources.map((resource, index) => {
+            const id = getId(resource);
+            const status = getStatus(resource);
+
+            return (
+              <article className="events-card" key={id || `${resource?.name}-${index}`}>
+                <div className="events-card-top">
+                  <span className={`events-status status-${status.toLowerCase()}`}>
+                    {status}
+                  </span>
+                  <span className="events-card-date">
+                    #{(currentPage - 1) * PAGE_SIZE + index + 1}
+                  </span>
+                </div>
+
+                <h3>{getResourceName(resource)}</h3>
+                <p className="events-card-type">{resource?.type || "Other"}</p>
+
+                {resource?.description && (
+                  <p className="resources-card-description">{resource.description}</p>
+                )}
+
+                <div className="events-card-details">
+                  <p>
+                    <span>Quantity</span>
+                    <strong>
+                      {Number(resource?.quantity ?? 0).toLocaleString("en-IN")}
+                    </strong>
+                  </p>
+
+                  <p>
+                    <span>Unit cost</span>
+                    <strong>{formatMoney(resource?.unit_cost)}</strong>
+                  </p>
+
+                  <p>
+                    <span>Availability</span>
+                    <strong>{status}</strong>
+                  </p>
+                </div>
+
+                {canManage && (
+                  <div className="events-card-actions">
+                    <button
+                      type="button"
+                      className="events-secondary-button"
+                      onClick={() => openEditForm(resource)}
+                    >
+                      Edit
+                    </button>
+
+                    <button
+                      type="button"
+                      className="events-danger-button"
+                      onClick={() => handleDelete(resource)}
+                      disabled={deletingId === id}
+                    >
+                      {deletingId === id ? "Deleting..." : "Delete"}
+                    </button>
+                  </div>
+                )}
+              </article>
+            );
+          })}
+        </div>
+      )}
+
+      {!loading && filteredResources.length > 0 && (
+        <div className="resources-pagination">
+          <span>
+            Showing {(currentPage - 1) * PAGE_SIZE + 1}–
+            {Math.min(currentPage * PAGE_SIZE, filteredResources.length)} of{" "}
+            {filteredResources.length} resource(s)
+          </span>
+
+          <div>
+            <button
+              type="button"
+              className="events-secondary-button"
+              onClick={() => setPage(currentPage - 1)}
+              disabled={currentPage <= 1}
+            >
+              Previous
+            </button>
+
+            <span>
+              {currentPage} / {totalPages}
+            </span>
 
             <button
               type="button"
-              className="resource-close"
-              onClick={closeForm}
-              disabled={saving}
-              aria-label="Close form"
+              className="events-secondary-button"
+              onClick={() => setPage(currentPage + 1)}
+              disabled={currentPage >= totalPages}
             >
-              <X size={17} />
+              Next
             </button>
           </div>
+        </div>
+      )}
 
-          <form className="resource-form" onSubmit={handleSubmit}>
-            <div className="resource-form-grid">
-              <label className="resource-field">
-                <span>Resource name *</span>
+      {/* -------------------- Add / edit modal -------------------- */}
+
+      {showForm && (
+        <div
+          className="events-modal-backdrop"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) closeForm();
+          }}
+        >
+          <section
+            className="events-modal"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="resources-form-title"
+          >
+            <div className="events-modal-heading">
+              <div>
+                <p className="events-eyebrow">
+                  {editingId !== null ? "UPDATE INVENTORY" : "NEW INVENTORY ITEM"}
+                </p>
+                <h2 id="resources-form-title">
+                  {editingId !== null ? "Edit resource" : "Add a new resource"}
+                </h2>
+              </div>
+
+              <button
+                type="button"
+                className="events-modal-close"
+                onClick={closeForm}
+                disabled={saving}
+                aria-label="Close resource form"
+              >
+                ×
+              </button>
+            </div>
+
+            <form className="events-form" onSubmit={handleSubmit}>
+              <label>
+                Resource name
                 <input
-                  name="name"
+                  type="text"
                   value={form.name}
-                  onChange={handleChange}
+                  onChange={(event) => updateField("name", event.target.value)}
                   placeholder="e.g. Wireless microphone"
                   maxLength={150}
                   required
                 />
               </label>
 
-              <label className="resource-field">
-                <span>Resource type *</span>
+              <label>
+                Resource type
                 <select
-                  name="type"
                   value={form.type}
-                  onChange={handleChange}
+                  onChange={(event) => updateField("type", event.target.value)}
                   required
                 >
                   {RESOURCE_TYPES.map((type) => (
@@ -623,40 +669,39 @@ export default function Resources({ user, onLogout }) {
                 </select>
               </label>
 
-              <label className="resource-field">
-                <span>Total quantity *</span>
+              <label>
+                Total quantity
                 <input
                   type="number"
-                  name="quantity"
-                  value={form.quantity}
-                  onChange={handleChange}
                   min="0"
                   step="1"
+                  value={form.quantity}
+                  onChange={(event) => updateField("quantity", event.target.value)}
                   placeholder="Enter total quantity"
                   required
                 />
               </label>
 
-              <label className="resource-field">
-                <span>Unit cost (₹) *</span>
+              <label>
+                Unit cost (₹)
                 <input
                   type="number"
-                  name="unit_cost"
-                  value={form.unit_cost}
-                  onChange={handleChange}
                   min="0"
                   step="0.01"
+                  value={form.unit_cost}
+                  onChange={(event) => updateField("unit_cost", event.target.value)}
                   placeholder="Enter cost per unit"
                   required
                 />
               </label>
 
-              <label className="resource-field">
-                <span>Availability status *</span>
+              <label>
+                Availability status
                 <select
-                  name="availability_status"
                   value={form.availability_status}
-                  onChange={handleChange}
+                  onChange={(event) =>
+                    updateField("availability_status", event.target.value)
+                  }
                   required
                 >
                   {AVAILABILITY_STATUSES.map((status) => (
@@ -666,339 +711,62 @@ export default function Resources({ user, onLogout }) {
                   ))}
                 </select>
               </label>
-            </div>
 
-            <label className="resource-field resource-description-field">
-              <span>Description</span>
-              <textarea
-                name="description"
-                value={form.description}
-                onChange={handleChange}
-                placeholder="Enter a short description (optional)"
-                rows={3}
-                maxLength={1000}
-              />
-            </label>
+              <label className="resources-field-wide">
+                Description
+                <textarea
+                  value={form.description}
+                  onChange={(event) => updateField("description", event.target.value)}
+                  placeholder="Enter a short description (optional)"
+                  rows={3}
+                  maxLength={1000}
+                />
+              </label>
 
-            {error && (
-              <p className="resource-form-error" role="alert">
-                {error}
-              </p>
-            )}
+              {formError && (
+                <p className="events-inline-error" role="alert">
+                  {formError}
+                </p>
+              )}
 
-            <div className="resource-form-actions">
-              <button
-                type="button"
-                className="resource-secondary"
-                onClick={() => {
-                  setForm({ ...EMPTY_FORM });
-                  setError("");
-                }}
-                disabled={saving}
-              >
-                Clear fields
-              </button>
-
-              <button
-                type="button"
-                className="resource-secondary"
-                onClick={closeForm}
-                disabled={saving}
-              >
-                Cancel
-              </button>
-
-              <button
-                type="submit"
-                className="resource-primary"
-                disabled={saving}
-              >
-                {saving
-                  ? "Saving..."
-                  : editingId !== null
-                    ? "Save changes"
-                    : "Save resource"}
-              </button>
-            </div>
-          </form>
-        </section>
-      )}
-
-      <section className="resource-directory">
-        <div className="resource-toolbar">
-          <div className="resource-toolbar-title">
-            <h2>Resource list</h2>
-            <p>{filteredResources.length} resource(s) displayed</p>
-          </div>
-
-          <div className="resource-toolbar-actions">
-            <label className="resource-search">
-              <Search size={16} aria-hidden="true" />
-
-              <input
-                type="search"
-                value={search}
-                onChange={(event) => {
-                  setSearch(event.target.value);
-                  setPage(1);
-                }}
-                placeholder="Search resources..."
-                aria-label="Search resources"
-              />
-
-              {search && (
+              <div className="events-form-actions">
                 <button
                   type="button"
+                  className="events-secondary-button"
                   onClick={() => {
-                    setSearch("");
-                    setPage(1);
+                    setForm({ ...EMPTY_FORM });
+                    setFormError("");
                   }}
-                  aria-label="Clear search"
+                  disabled={saving}
                 >
-                  <X size={14} />
+                  Clear fields
                 </button>
-              )}
-            </label>
 
-            <select
-              className="resource-filter"
-              value={typeFilter}
-              onChange={(event) => {
-                setTypeFilter(event.target.value);
-                setPage(1);
-              }}
-              aria-label="Filter resource type"
-            >
-              <option value="All">All types</option>
-              {RESOURCE_TYPES.map((type) => (
-                <option key={type} value={type}>
-                  {type}
-                </option>
-              ))}
-            </select>
+                <button
+                  type="button"
+                  className="events-secondary-button"
+                  onClick={closeForm}
+                  disabled={saving}
+                >
+                  Cancel
+                </button>
 
-            <select
-              className="resource-filter"
-              value={statusFilter}
-              onChange={(event) => {
-                setStatusFilter(event.target.value);
-                setPage(1);
-              }}
-              aria-label="Filter resource status"
-            >
-              <option value="All">All statuses</option>
-              {AVAILABILITY_STATUSES.map((status) => (
-                <option key={status} value={status}>
-                  {status}
-                </option>
-              ))}
-            </select>
-
-            <button
-              type="button"
-              className="resource-secondary resource-refresh"
-              onClick={loadResources}
-              disabled={loading}
-            >
-              <RefreshCw size={15} />
-              {loading ? "Loading..." : "Refresh"}
-            </button>
-
-            <button
-              type="button"
-              className="resource-secondary resource-refresh"
-              onClick={resetFilters}
-            >
-              Reset
-            </button>
-          </div>
+                <button
+                  type="submit"
+                  className="events-primary-button"
+                  disabled={saving}
+                >
+                  {saving
+                    ? "Saving..."
+                    : editingId !== null
+                      ? "Save changes"
+                      : "Save resource"}
+                </button>
+              </div>
+            </form>
+          </section>
         </div>
-
-        <div className="resource-table-wrap">
-          <table className="resource-table">
-            <thead>
-              <tr>
-                <th>#</th>
-                <th>Resource name</th>
-                <th>Type</th>
-                <th>Quantity</th>
-                <th>Unit cost</th>
-                <th>Status</th>
-                {canManageResources && <th>Actions</th>}
-              </tr>
-            </thead>
-
-            <tbody>
-              {loading ? (
-                <tr>
-                  <td
-                    colSpan={canManageResources ? 7 : 6}
-                    className="resource-empty"
-                  >
-                    Loading resources...
-                  </td>
-                </tr>
-              ) : pageResources.length === 0 ? (
-                <tr>
-                  <td
-                    colSpan={canManageResources ? 7 : 6}
-                    className="resource-empty"
-                  >
-                    <span className="resource-empty-icon">
-                      <Package size={22} />
-                    </span>
-
-                    <strong>No resources found</strong>
-
-                    <p>
-                      {resources.length === 0
-                        ? "Add a resource to get started."
-                        : "Try another name or change your filters."}
-                    </p>
-
-                    {canManageResources && resources.length === 0 && (
-                      <button
-                        type="button"
-                        className="resource-primary"
-                        onClick={openAddForm}
-                      >
-                        <Plus size={15} />
-                        Add resource
-                      </button>
-                    )}
-
-                    {resources.length > 0 && (
-                      <button
-                        type="button"
-                        className="resource-secondary"
-                        onClick={resetFilters}
-                      >
-                        Reset filters
-                      </button>
-                    )}
-                  </td>
-                </tr>
-              ) : (
-                pageResources.map((resource, index) => {
-                  const id = getId(resource);
-                  const status = getStatus(resource);
-
-                  return (
-                    <tr key={id || `${resource.name}-${index}`}>
-                      <td className="resource-row-number">
-                        {(currentPage - 1) * PAGE_SIZE + index + 1}
-                      </td>
-
-                      <td>
-                        <strong className="resource-name">
-                          {getResourceName(resource)}
-                        </strong>
-
-                        {resource.description && (
-                          <small className="resource-description">
-                            {resource.description}
-                          </small>
-                        )}
-                      </td>
-
-                      <td>{resource.type || "Other"}</td>
-
-                      <td>
-                        {Number(resource.quantity ?? 0).toLocaleString(
-                          "en-IN"
-                        )}
-                      </td>
-
-                      <td>{formatMoney(resource.unit_cost)}</td>
-
-                      <td>
-                        <span
-                          className={`resource-status ${getStatusClass(status)}`}
-                        >
-                          {status}
-                        </span>
-                      </td>
-
-                      {canManageResources && (
-                        <td>
-                          <div className="resource-row-actions">
-                            <button
-                              type="button"
-                              className="resource-icon-action resource-edit-action"
-                              onClick={() => openEditForm(resource)}
-                              aria-label={`Edit ${getResourceName(resource)}`}
-                              title="Edit resource"
-                            >
-                              <Pencil size={14} />
-                            </button>
-
-                            <button
-                              type="button"
-                              className="resource-icon-action resource-delete-action"
-                              onClick={() => handleDelete(resource)}
-                              disabled={deletingId === id}
-                              aria-label={`Delete ${getResourceName(resource)}`}
-                              title="Delete resource"
-                            >
-                              {deletingId === id ? (
-                                <RefreshCw size={14} />
-                              ) : (
-                                <Trash2 size={14} />
-                              )}
-                            </button>
-                          </div>
-                        </td>
-                      )}
-                    </tr>
-                  );
-                })
-              )}
-            </tbody>
-          </table>
-        </div>
-
-        <footer className="resource-directory-footer">
-          <span>
-            Showing {firstItem}–{lastItem} of {filteredResources.length}{" "}
-            resource(s)
-          </span>
-
-          <div className="resource-pagination">
-            <button
-              type="button"
-              disabled={currentPage <= 1}
-              onClick={() =>
-                setPage((previous) => Math.max(1, previous - 1))
-              }
-              aria-label="Previous page"
-            >
-              ‹
-            </button>
-
-            <span>
-              {currentPage} / {totalPages}
-            </span>
-
-            <button
-              type="button"
-              disabled={currentPage >= totalPages}
-              onClick={() =>
-                setPage((previous) =>
-                  Math.min(totalPages, previous + 1)
-                )
-              }
-              aria-label="Next page"
-            >
-              ›
-            </button>
-          </div>
-        </footer>
-      </section>
-
-      <footer className="resource-page-footer">
-        <span>© {new Date().getFullYear()} EventSphere</span>
-        <span>Plan thoughtfully. Make every moment count.</span>
-      </footer>
+      )}
     </section>
   );
 }
