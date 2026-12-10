@@ -970,7 +970,7 @@ export default function Events({ user }) {
         setSuccess("Event updated successfully.");
       } else {
         await createEvent(payload);
-        setSuccess("Event created successfully.");
+        setSuccess("Event scheduled successfully.");
       }
 
       setShowForm(false);
@@ -1051,7 +1051,7 @@ export default function Events({ user }) {
             className="events-primary-button"
             onClick={openCreateForm}
           >
-            + Create event
+            + Schedule event
           </button>
         )}
       </header>
@@ -1132,7 +1132,7 @@ export default function Events({ user }) {
 
           <p>
             {events.length === 0
-              ? "Create your first event to get started."
+              ? "Schedule your first event to get started."
               : "Try changing your search or status filter."}
           </p>
 
@@ -1142,7 +1142,7 @@ export default function Events({ user }) {
               className="events-primary-button"
               onClick={openCreateForm}
             >
-              Create your first event
+              Schedule your first event
             </button>
           )}
         </div>
@@ -1280,7 +1280,7 @@ export default function Events({ user }) {
                 </p>
 
                 <h2 id="events-form-title">
-                  {editingEvent ? "Edit event" : "Create an event"}
+                  {editingEvent ? "Edit event" : "Schedule an event"}
                 </h2>
               </div>
 
@@ -1737,7 +1737,7 @@ export default function Events({ user }) {
                     ? "Saving..."
                     : editingEvent
                       ? "Save changes"
-                      : "Create event"}
+                      : "Schedule Event"}
                 </button>
               </div>
             </form>

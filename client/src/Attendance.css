@@ -1796,3 +1796,199 @@
     justify-content: center;
   }
 }
+
+
+/* =====================================================
+   ADMIN: ADD ATTENDEE FORM
+===================================================== */
+
+.attendance-admin-registration {
+  margin: 0 0 22px;
+  padding: 22px;
+  border-color: #dfe6dc;
+  background: linear-gradient(145deg, #ffffff 0%, #fbfcf8 100%);
+}
+
+.attendance-admin-registration .attendance-panel-heading {
+  align-items: flex-start;
+  margin-bottom: 20px;
+}
+
+.attendance-admin-registration .attendance-panel-heading h2 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.attendance-admin-registration .attendance-panel-heading h2 svg {
+  color: #258773;
+}
+
+.attendance-admin-form-subtitle {
+  margin: 7px 0 0;
+  color: #758078;
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.attendance-admin-secure {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 9px;
+  color: #286b55;
+  background: #edf6ef;
+  border: 1px solid #d8eadd;
+  border-radius: 20px;
+  font-size: 10px;
+  font-weight: 750;
+}
+
+.attendance-admin-form {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+
+.attendance-admin-field {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.attendance-admin-field--wide {
+  grid-column: 1 / -1;
+}
+
+.attendance-admin-field label {
+  color: #35463b;
+  font-size: 11px;
+  font-weight: 750;
+}
+
+.attendance-admin-field label span {
+  color: #bd654f;
+}
+
+.attendance-admin-field input,
+.attendance-admin-field select {
+  width: 100%;
+  min-height: 43px;
+  padding: 0 12px;
+  color: #273b30;
+  background: #fff;
+  border: 1px solid #dce3d9;
+  border-radius: 6px;
+  outline: none;
+  font: inherit;
+  font-size: 12px;
+  transition: border-color 160ms ease, box-shadow 160ms ease;
+}
+
+.attendance-admin-field input::placeholder {
+  color: #a1aaa2;
+}
+
+.attendance-admin-field input:focus,
+.attendance-admin-field select:focus {
+  border-color: #4b9b7e;
+  box-shadow: 0 0 0 3px rgba(75, 155, 126, 0.12);
+}
+
+.attendance-admin-field input:disabled,
+.attendance-admin-field select:disabled {
+  cursor: not-allowed;
+  opacity: 0.65;
+}
+
+.attendance-admin-field small {
+  color: #7d887e;
+  font-size: 10px;
+}
+
+.attendance-admin-form-footer {
+  display: flex;
+  grid-column: 1 / -1;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  margin-top: 3px;
+  padding-top: 17px;
+  border-top: 1px solid #edf0e9;
+}
+
+.attendance-admin-form-footer > p {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin: 0;
+  color: #748075;
+  font-size: 10px;
+  line-height: 1.5;
+}
+
+.attendance-admin-form-footer > p svg {
+  flex: 0 0 auto;
+  color: #38856b;
+}
+
+.attendance-admin-form-footer > div {
+  display: flex;
+  flex: 0 0 auto;
+  gap: 8px;
+}
+
+.attendance-admin-form-message {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 0 0 14px;
+  padding: 10px 12px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+.attendance-admin-form-message svg {
+  flex: 0 0 auto;
+  margin-top: 1px;
+}
+
+.attendance-admin-form-message--error {
+  color: #a4473c;
+  background: #fff3f0;
+  border-color: #f2d6d0;
+}
+
+.attendance-admin-form-message--success {
+  color: #276b50;
+  background: #eff8f0;
+  border-color: #d8eadb;
+}
+
+@media (max-width: 640px) {
+  .attendance-admin-registration {
+    padding: 16px;
+  }
+
+  .attendance-admin-form {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .attendance-admin-field--wide,
+  .attendance-admin-form-footer {
+    grid-column: auto;
+  }
+
+  .attendance-admin-form-footer {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .attendance-admin-form-footer > div {
+    justify-content: flex-end;
+  }
+}

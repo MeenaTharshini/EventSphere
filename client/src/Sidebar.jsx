@@ -73,10 +73,10 @@ const organizerGroups = [
   {
     title: "EVENT MANAGEMENT",
     items: [
-      createItem("Events", "events", "#events"),
+      createItem("Events & Scheduling", "events", "#events"),
       createItem("Venues", "venues", "#venues"),
       createItem("Attendance", "attendance", "#attendance"),
-      createItem("Scheduling", "scheduling", "#scheduling"),
+      createItem("Resources", "resources", "#resources"),
       
     ],
   },
@@ -88,24 +88,13 @@ const organizerGroups = [
       createItem("Vendors", "vendors", "#vendors"),
     ],
   },
-  {
-    title: "RESOURCES",
-    items: [
-      createItem("Resources", "resources", "#resources"),
-      createItem(
-        "Resource Optimization",
-        "optimization",
-        "#resource-optimization"
-      ),
-    ],
-  },
+ 
   {
     title: "ANALYTICS & TOOLS",
     items: [
       createItem("Reports", "reports", "#reports"),
       createItem("Forecasting", "forecasting", "#forecasting"),
-      createItem("System Testing", "testing", "#system-testing"),
-    ],
+       ],
   },
 ];
 

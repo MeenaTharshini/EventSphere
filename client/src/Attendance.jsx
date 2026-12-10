@@ -681,6 +681,7 @@ function Spinner({ size = 14 }) {
 export default function Attendance() {
   const user = getUser();
   const role = normalizeRole(user);
+  const isAdmin = role === "admin" || role === "administrator";
 
   const isOrganizer = role === "organizer" || role === "admin";
   const isAttendee = role === "attendee";
@@ -692,6 +693,21 @@ export default function Attendance() {
 
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+
+  // Admin-only attendee registration.
+  const [showAddAttendee, setShowAddAttendee] = useState(false);
+  const [registrationEvents, setRegistrationEvents] = useState([]);
+  const [registrationEventsLoading, setRegistrationEventsLoading] = useState(false);
+  const [registrationSubmitting, setRegistrationSubmitting] = useState(false);
+  const [registrationError, setRegistrationError] = useState("");
+  const [registrationSuccess, setRegistrationSuccess] = useState("");
+  const [newAttendee, setNewAttendee] = useState({
+    event_id: "",
+    name: "",
+    email: "",
+    phone: "",
+    category: "General",
+  });
 
   const [selectedEventId, setSelectedEventId] = useState("all");
   const [search, setSearch] = useState("");
@@ -733,6 +749,109 @@ export default function Attendance() {
   const searchTicketRef = useRef(null);
   const profileRequestRef = useRef(0);
   const eventAttendeesCache = useRef(new Map());
+
+  /* -------------------- Admin attendee registration -------------------- */
+
+  const loadRegistrationEvents = useCallback(async () => {
+    setRegistrationEventsLoading(true);
+    setRegistrationError("");
+
+    try {
+      const response = await apiRequest("/events/");
+      const source = Array.isArray(response)
+        ? response
+        : response?.events || response?.items || response?.data || [];
+
+      const normalized = source
+        .filter((event) => event && typeof event === "object")
+        .map((event) => ({
+          id: String(event._id || event.id || event.event_id || ""),
+          name: String(event.name || event.title || event.event_name || "Untitled event"),
+          date: event.event_date || event.date || event.start_date || event.start_datetime || "",
+          status: String(event.status || "").toLowerCase(),
+        }))
+        .filter((event) => event.id && !["cancelled", "canceled"].includes(event.status));
+
+      setRegistrationEvents(normalized);
+      setNewAttendee((current) => ({
+        ...current,
+        event_id: current.event_id || normalized[0]?.id || "",
+      }));
+
+      if (!normalized.length) {
+        setRegistrationError("No active events are available for registration.");
+      }
+    } catch (err) {
+      setRegistrationEvents([]);
+      setRegistrationError(err.message || "Unable to load events.");
+    } finally {
+      setRegistrationEventsLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (isAdmin && showAddAttendee && registrationEvents.length === 0) {
+      loadRegistrationEvents();
+    }
+  }, [isAdmin, showAddAttendee, registrationEvents.length, loadRegistrationEvents]);
+
+  const handleAdminAttendeeSubmit = async (event) => {
+    event.preventDefault();
+
+    if (!isAdmin) {
+      setRegistrationError("Only administrators can add attendees.");
+      return;
+    }
+
+    const payload = {
+      ...newAttendee,
+      name: newAttendee.name.trim(),
+      email: newAttendee.email.trim().toLowerCase(),
+      phone: newAttendee.phone.trim(),
+    };
+
+    if (!payload.event_id || !payload.name || !payload.email || !payload.phone) {
+      setRegistrationError("Complete all fields before submitting.");
+      return;
+    }
+
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(payload.email)) {
+      setRegistrationError("Enter a valid email address.");
+      return;
+    }
+
+    setRegistrationSubmitting(true);
+    setRegistrationError("");
+    setRegistrationSuccess("");
+
+    try {
+      const result = await apiRequest("/attendees/admin/register", {
+        method: "POST",
+        body: JSON.stringify(payload),
+      });
+
+      setRegistrationSuccess(
+        result?.message || "Attendee registered successfully."
+      );
+      setNewAttendee({
+        event_id: payload.event_id,
+        name: "",
+        email: "",
+        phone: "",
+        category: "General",
+      });
+      await loadTickets({ silent: true });
+      setNotice(
+        result?.ticket?.ticket_id
+          ? `New attendee added. Ticket ID: ${result.ticket.ticket_id}`
+          : "New attendee added to the event."
+      );
+    } catch (err) {
+      setRegistrationError(err.message || "Unable to register attendee.");
+    } finally {
+      setRegistrationSubmitting(false);
+    }
+  };
 
   /* -------------------- Load tickets -------------------- */
 
@@ -1810,6 +1929,21 @@ export default function Attendance() {
             Refresh
           </button>
 
+          {isAdmin && (
+            <button
+              className="attendance-button attendance-button--primary"
+              type="button"
+              onClick={() => {
+                setShowAddAttendee((current) => !current);
+                setRegistrationError("");
+                setRegistrationSuccess("");
+              }}
+            >
+              <Users size={14} />
+              {showAddAttendee ? "Close registration" : "Add attendee"}
+            </button>
+          )}
+
           {isOrganizer && (
             <button
               className="attendance-button attendance-button--primary"
@@ -1856,6 +1990,142 @@ export default function Attendance() {
             <X size={14} />
           </button>
         </div>
+      )}
+
+      {isAdmin && showAddAttendee && (
+        <section className="attendance-panel attendance-admin-registration">
+          <div className="attendance-panel-heading">
+            <div>
+              <span className="attendance-section-kicker">ADMINISTRATION</span>
+              <h2><Users size={17} /> Add attendee to an event</h2>
+              <p className="attendance-admin-form-subtitle">
+                Register a walk-in or manually approved attendee and generate their event ticket.
+              </p>
+            </div>
+            <span className="attendance-admin-secure"><ShieldCheck size={13} /> Admin only</span>
+          </div>
+
+          {registrationError && (
+            <div className="attendance-admin-form-message attendance-admin-form-message--error" role="alert">
+              <AlertCircle size={15} /> {registrationError}
+            </div>
+          )}
+          {registrationSuccess && (
+            <div className="attendance-admin-form-message attendance-admin-form-message--success" role="status">
+              <CheckCircle2 size={15} /> {registrationSuccess}
+            </div>
+          )}
+
+          <form className="attendance-admin-form" onSubmit={handleAdminAttendeeSubmit}>
+            <div className="attendance-admin-field attendance-admin-field--wide">
+              <label htmlFor="admin-attendee-event">Select event <span>*</span></label>
+              <select
+                id="admin-attendee-event"
+                value={newAttendee.event_id}
+                onChange={(event) => setNewAttendee((current) => ({ ...current, event_id: event.target.value }))}
+                disabled={registrationEventsLoading || registrationSubmitting}
+                required
+              >
+                <option value="">
+                  {registrationEventsLoading ? "Loading events..." : "Choose an event"}
+                </option>
+                {registrationEvents.map((item) => (
+                  <option key={item.id} value={item.id}>
+                    {item.name}{item.date ? ` — ${formatDate(item.date)}` : ""}
+                  </option>
+                ))}
+              </select>
+              {registrationEventsLoading && <small>Retrieving events from EventSphere...</small>}
+            </div>
+
+            <div className="attendance-admin-field">
+              <label htmlFor="admin-attendee-name">Full name <span>*</span></label>
+              <input
+                id="admin-attendee-name"
+                type="text"
+                autoComplete="name"
+                placeholder="Enter attendee name"
+                value={newAttendee.name}
+                onChange={(event) => setNewAttendee((current) => ({ ...current, name: event.target.value }))}
+                minLength={2}
+                maxLength={150}
+                required
+                disabled={registrationSubmitting}
+              />
+            </div>
+
+            <div className="attendance-admin-field">
+              <label htmlFor="admin-attendee-email">Email address <span>*</span></label>
+              <input
+                id="admin-attendee-email"
+                type="email"
+                autoComplete="email"
+                placeholder="attendee@example.com"
+                value={newAttendee.email}
+                onChange={(event) => setNewAttendee((current) => ({ ...current, email: event.target.value }))}
+                maxLength={254}
+                required
+                disabled={registrationSubmitting}
+              />
+            </div>
+
+            <div className="attendance-admin-field">
+              <label htmlFor="admin-attendee-phone">Phone number <span>*</span></label>
+              <input
+                id="admin-attendee-phone"
+                type="tel"
+                autoComplete="tel"
+                placeholder="+91 98765 43210"
+                value={newAttendee.phone}
+                onChange={(event) => setNewAttendee((current) => ({ ...current, phone: event.target.value }))}
+                minLength={7}
+                maxLength={20}
+                required
+                disabled={registrationSubmitting}
+              />
+            </div>
+
+            <div className="attendance-admin-field">
+              <label htmlFor="admin-attendee-category">Attendee category <span>*</span></label>
+              <select
+                id="admin-attendee-category"
+                value={newAttendee.category}
+                onChange={(event) => setNewAttendee((current) => ({ ...current, category: event.target.value }))}
+                disabled={registrationSubmitting}
+              >
+                {ATTENDEE_CATEGORIES.map((category) => (
+                  <option key={category} value={category}>{category}</option>
+                ))}
+              </select>
+            </div>
+
+            <div className="attendance-admin-form-footer">
+              <p><ShieldCheck size={14} /> A unique ticket and QR code will be generated after successful registration.</p>
+              <div>
+                <button
+                  type="button"
+                  className="attendance-button attendance-button--secondary"
+                  onClick={() => {
+                    setShowAddAttendee(false);
+                    setRegistrationError("");
+                    setRegistrationSuccess("");
+                  }}
+                  disabled={registrationSubmitting}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="attendance-button attendance-button--primary"
+                  disabled={registrationSubmitting || registrationEventsLoading || !registrationEvents.length}
+                >
+                  {registrationSubmitting ? <Spinner /> : <CheckCircle2 size={14} />}
+                  {registrationSubmitting ? "Registering..." : "Register attendee"}
+                </button>
+              </div>
+            </div>
+          </form>
+        </section>
       )}
 
       {/* Statistics */}

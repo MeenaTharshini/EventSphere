@@ -2011,7 +2011,7 @@ function DashboardOverview({
 
           <MiniCalendar
             events={events}
-            onSelectDate={() => onNavigate("Scheduling")}
+            onSelectDate={() => onNavigate("Events")}
           />
         </aside>
       </section>
@@ -2625,8 +2625,9 @@ export default function Dashboard({ user: userProp, onLogout }) {
 
   switch (activePage) {
     case "Events":
-      pageContent = <Events user={user} />;
-      break;
+case "Events & Scheduling":
+  pageContent = <Events user={user} />;
+  break;
 
     case "Venues":
       pageContent = <Venues user={user} />;

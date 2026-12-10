@@ -1339,6 +1339,158 @@ def register_attendee(
     return response
 
 
+
+# =========================================================
+# ADMIN-ADDED ATTENDEE REGISTRATION
+# POST /api/attendees/admin/register
+# =========================================================
+
+@router.post("/admin/register", status_code=201)
+def admin_register_attendee(
+    data: AttendeeRegistration,
+    request: Request,
+    current_user: dict = Depends(get_current_user),
+):
+    """
+    Allow administrators to add an attendee to an event without
+    requiring the attendee to create or sign into an account.
+    A registration and digital ticket are persisted in MongoDB.
+    """
+
+    role = str(current_user.get("role", "")).strip().lower()
+    if role not in {"admin", "administrator"}:
+        raise HTTPException(
+            status_code=403,
+            detail="Only administrators can add attendees from the attendance page.",
+        )
+
+    db = request.app.state.db
+    event_oid = ObjectId(data.event_id)
+    event_id_value = str(event_oid)
+
+    try:
+        event = db["events"].find_one({"_id": event_oid})
+    except PyMongoError:
+        raise HTTPException(
+            status_code=503,
+            detail="Unable to retrieve event details.",
+        )
+
+    if not event:
+        raise HTTPException(status_code=404, detail="The selected event does not exist.")
+
+    if str(event.get("status", "")).strip().lower() in {"cancelled", "canceled"}:
+        raise HTTPException(status_code=409, detail="Cannot add attendees to a cancelled event.")
+
+    email = data.email.strip().lower()
+    attendees = db["attendees"]
+
+    try:
+        attendees.create_index(
+            [("event_id", 1), ("email", 1)],
+            unique=True,
+            name="unique_email_per_event",
+        )
+        existing = attendees.find_one({
+            "event_id": event_id_value,
+            "email": email,
+        })
+    except PyMongoError:
+        raise HTTPException(
+            status_code=503,
+            detail="Registration service is temporarily unavailable.",
+        )
+
+    if existing:
+        existing_status = str(existing.get("status", "")).strip().lower()
+        if existing_status not in {"cancelled", "canceled"}:
+            raise HTTPException(
+                status_code=409,
+                detail="This email address is already registered for the selected event.",
+            )
+        raise HTTPException(
+            status_code=409,
+            detail="This attendee has a cancelled registration. Reactivate the existing registration instead of creating a duplicate.",
+        )
+
+    attendee = {
+        "user_id": "",
+        "registered_by": get_user_id(current_user),
+        "registered_by_role": "Admin",
+        "name": data.name.strip(),
+        "email": email,
+        "email_normalized": email,
+        "phone": data.phone.strip(),
+        "event_id": event_id_value,
+        "event_name": get_event_name(event),
+        "category": data.category,
+        "status": "Registered",
+        "registered_at": datetime.now(timezone.utc),
+        "registration_source": "admin",
+    }
+
+    try:
+        inserted = attendees.insert_one(attendee)
+        registration_id = inserted.inserted_id
+    except DuplicateKeyError:
+        raise HTTPException(
+            status_code=409,
+            detail="This email address is already registered for the selected event.",
+        )
+    except PyMongoError:
+        raise HTTPException(
+            status_code=503,
+            detail="Could not save the attendee registration. Please try again.",
+        )
+
+    try:
+        db["events"].update_one(
+            {"_id": event_oid},
+            {"$inc": {"attendee_count": 1}},
+        )
+    except PyMongoError as exc:
+        print("Admin attendee count update failed:", type(exc).__name__, str(exc))
+
+    ticket = None
+    try:
+        ticket = create_ticket_for_registration(
+            db=db,
+            registration_id=registration_id,
+            attendee=attendee,
+            event=event,
+        )
+    except Exception as exc:
+        print(
+            "Admin attendee ticket generation failed:",
+            type(exc).__name__,
+            str(exc),
+        )
+
+    return {
+        "success": True,
+        "message": (
+            "Attendee registered and digital ticket generated."
+            if ticket
+            else "Attendee registered, but ticket generation failed. Please retry ticket generation."
+        ),
+        "attendee_id": str(registration_id),
+        "event_id": event_id_value,
+        "event_name": attendee["event_name"],
+        "attendee": {
+            "name": attendee["name"],
+            "email": attendee["email"],
+            "phone": attendee["phone"],
+            "category": attendee["category"],
+        },
+        "ticket_created": ticket is not None,
+        "ticket": {
+            "ticket_id": ticket.get("ticket_id"),
+            "status": ticket.get("status", "Valid"),
+            "qr_code": ticket.get("qr_code", ""),
+        } if ticket else None,
+    }
+
+
 # =========================================================
 # GET LOGGED-IN ATTENDEE REGISTRATIONS
 # GET /api/attendees/my-registrations

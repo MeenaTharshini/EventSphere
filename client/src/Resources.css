@@ -1,8 +1,8 @@
 /* =========================================================
    EventSphere — Resources Page
    Header, buttons, toolbar, cards, modal and form come from
-   Events.css (import it first). This file only adds the parts
-   that are specific to resources.
+   Events.css (import it first). This file adds the parts that
+   are specific to resources, plus the unified tabbed page.
    ========================================================= */
 
 /* ---------- Statistics ---------- */
@@ -173,6 +173,111 @@
   font-size: 12px;
 }
 
+/* =========================================================
+   Unified resources page (tabs)
+   ========================================================= */
+
+.unified-resources-page {
+  padding-bottom: 28px;
+}
+
+/* ---------- Tab bar ---------- */
+
+.unified-resources-tabs {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+  margin-bottom: 20px;
+  padding: 6px;
+  border: 1px solid var(--events-border);
+  border-radius: var(--events-radius);
+  background: var(--events-white);
+  box-shadow: var(--events-shadow);
+}
+
+.unified-resources-tab {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
+  padding: 11px 14px;
+  border: 1px solid transparent;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--events-ink-dark);
+  text-align: left;
+  transition:
+    background 160ms ease,
+    border-color 160ms ease,
+    color 160ms ease;
+}
+
+.unified-resources-tab strong {
+  font-size: 13px;
+  font-weight: 750;
+  line-height: 1.3;
+}
+
+.unified-resources-tab small {
+  color: var(--events-muted);
+  font-size: 11px;
+  font-weight: 400;
+  line-height: 1.4;
+}
+
+.unified-resources-tab:hover:not(.active) {
+  border-color: #cfe3d8;
+  background: var(--events-primary-soft);
+  color: var(--events-primary-dark);
+}
+
+.unified-resources-tab.active {
+  border-color: var(--events-primary);
+  background: var(--events-primary);
+  color: #ffffff;
+  box-shadow: 0 3px 8px rgba(37, 135, 115, 0.13);
+}
+
+.unified-resources-tab.active small {
+  color: rgba(255, 255, 255, 0.85);
+}
+
+/* ---------- Tab content ---------- */
+
+.unified-resources-content {
+  width: 100%;
+  min-width: 0;
+}
+
+.unified-resources-content > * {
+  min-width: 0;
+}
+
+/* The unified page already shows the main title, so the inner pages keep
+   only their one-line description (and the Add resource button). */
+
+.unified-resources-content .events-page-header,
+.unified-resources-content .ro-page-header {
+  margin-bottom: 16px;
+  padding-bottom: 0;
+  border-bottom: 0;
+}
+
+.unified-resources-content .events-page-header .events-eyebrow,
+.unified-resources-content .events-page-header h2,
+.unified-resources-content .ro-page-header .ro-eyebrow,
+.unified-resources-content .ro-page-header h2 {
+  display: none;
+}
+
+.unified-resources-content .events-page-header > div > p:last-child,
+.unified-resources-content .ro-page-header > div > p:last-child {
+  margin: 0;
+  color: var(--events-muted);
+  font-size: 12px;
+}
+
 /* ---------- Responsive ---------- */
 
 @media (max-width: 1100px) {
@@ -213,5 +318,15 @@
   .resources-pagination {
     align-items: flex-start;
     flex-direction: column;
+  }
+
+  .unified-resources-tabs {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .unified-resources-tab {
+    transition-duration: 0.01ms !important;
   }
 }
