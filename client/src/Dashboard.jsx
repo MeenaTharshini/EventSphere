@@ -1779,7 +1779,7 @@ function DashboardOverview({
           <button
             type="button"
             className="dashboard-primary-button"
-            onClick={() => onNavigate("Events")}
+            onClick={() => onNavigate("Events & Scheduling")}
           >
             <Plus size={15} />
             Manage events
