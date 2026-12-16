@@ -46,8 +46,6 @@ from scheduler.reminder_scheduler import (
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """
-    Application startup and shutdown lifecycle.
-
     Startup:
         1. Connect to MongoDB.
         2. Verify database connectivity.
@@ -70,7 +68,6 @@ async def lifespan(app: FastAPI):
 
         app.state.db = db
 
-        # Verify MongoDB connectivity.
         db.command("ping")
 
         print(f"MongoDB connected successfully: {db.name}")
@@ -79,14 +76,12 @@ async def lifespan(app: FastAPI):
         # DIGITAL TICKET INDEXES
         # -------------------------------------------------
 
-        # Every ticket must have a unique ticket ID.
         db["tickets"].create_index(
             [("ticket_id", 1)],
             unique=True,
             name="unique_ticket_id",
         )
 
-        # Each registration can have only one digital ticket.
         db["tickets"].create_index(
             [("registration_id", 1)],
             unique=True,
@@ -99,7 +94,6 @@ async def lifespan(app: FastAPI):
         # NOTIFICATION INDEXES
         # -------------------------------------------------
 
-        # Efficient notification retrieval.
         db["notifications"].create_index(
             [
                 ("recipient_id", 1),
@@ -108,7 +102,6 @@ async def lifespan(app: FastAPI):
             name="notification_recipient_created",
         )
 
-        # Efficient unread notification filtering.
         db["notifications"].create_index(
             [
                 ("recipient_id", 1),
@@ -117,7 +110,6 @@ async def lifespan(app: FastAPI):
             name="notification_recipient_read",
         )
 
-        # Prevent duplicate reminder notifications.
         db["notifications"].create_index(
             [
                 ("recipient_id", 1),
@@ -138,15 +130,71 @@ async def lifespan(app: FastAPI):
         # VENDOR INDEXES
         # -------------------------------------------------
 
-        # One vendor profile per user account.
-        db["vendors"].create_index(
+        vendor_collection = db["vendors"]
+
+        # Admin-created vendors do not have a user account.
+        # Their user_id is None.
+        #
+        # A normal unique index treats multiple null/missing
+        # values as duplicates.
+        #
+        # Therefore, migrate the old index to a partial
+        # unique index that applies only to string user IDs.
+
+        vendor_user_id_partial_filter = {
+            "user_id": {
+                "$type": "string"
+            }
+        }
+
+        existing_indexes = vendor_collection.index_information()
+
+        existing_vendor_user_index = existing_indexes.get(
+            "unique_vendor_user_id"
+        )
+
+        # Remove the old incompatible index if it exists.
+        # Also replace it if its definition is incorrect.
+        if existing_vendor_user_index:
+            existing_partial_filter = (
+                existing_vendor_user_index.get(
+                    "partialFilterExpression"
+                )
+            )
+
+            existing_keys = existing_vendor_user_index.get("key")
+
+            existing_is_unique = existing_vendor_user_index.get(
+                "unique",
+                False,
+            )
+
+            if (
+                existing_partial_filter
+                != vendor_user_id_partial_filter
+                or existing_keys != [("user_id", 1)]
+                or not existing_is_unique
+            ):
+                print(
+                    "Migrating old vendor user_id index..."
+                )
+
+                vendor_collection.drop_index(
+                    "unique_vendor_user_id"
+                )
+
+        # One vendor profile per actual user account.
+        # Multiple admin-created vendors without user IDs
+        # are now allowed.
+        vendor_collection.create_index(
             [("user_id", 1)],
             unique=True,
+            partialFilterExpression=vendor_user_id_partial_filter,
             name="unique_vendor_user_id",
         )
 
         # Efficient filtering of approved vendor profiles.
-        db["vendors"].create_index(
+        vendor_collection.create_index(
             [
                 ("status", 1),
                 ("category", 1),
@@ -155,7 +203,7 @@ async def lifespan(app: FastAPI):
         )
 
         # Efficient vendor directory filtering by city.
-        db["vendors"].create_index(
+        vendor_collection.create_index(
             [
                 ("status", 1),
                 ("city", 1),
@@ -265,7 +313,9 @@ allowed_origins = [
     ).split(",")
     if origin.strip()
 ]
+
 print("CORS ALLOWED ORIGINS:", allowed_origins)
+
 app.add_middleware(
     CORSMiddleware,
     allow_origins=allowed_origins,
