@@ -645,6 +645,18 @@ export function getVendorDetails(vendorId) {
 }
 
 // =========================================================
+// ADMIN: CREATE VENDOR
+// POST /api/vendors/admin
+// =========================================================
+
+export function createAdminVendor(vendor) {
+  return apiRequest("/vendors/admin", {
+    method: "POST",
+    body: JSON.stringify(vendor),
+  });
+}
+
+// =========================================================
 // ADMIN VENDOR MANAGEMENT
 // =========================================================
 

@@ -1416,6 +1416,66 @@ def get_vendor_details(
 
 
 # ---------------------------------------------------------
+# ADMIN: CREATE VENDOR
+# POST /api/vendors/admin
+# ---------------------------------------------------------
+
+@router.post("/admin", status_code=201)
+def admin_create_vendor(
+    data: VendorProfileCreate,
+    request: Request,
+    admin: dict = Depends(require_admin),
+):
+    collection = get_vendors_collection(request)
+
+    now = datetime.now(timezone.utc)
+
+    vendor_data = data.model_dump()
+
+    vendor_data.update({
+        # Admin-created directory vendor; no vendor login is linked.
+        "user_id": None,
+        "status": "Approved",
+        "created_at": now,
+        "updated_at": now,
+        "approved_at": now,
+        "rejection_reason": None,
+        "created_by": get_user_id(admin),
+        "created_via": "admin",
+    })
+
+    try:
+        result = collection.insert_one(vendor_data)
+
+        created_vendor = collection.find_one({
+            "_id": result.inserted_id
+        })
+
+        if not created_vendor:
+            raise HTTPException(
+                status_code=500,
+                detail="Vendor was created but could not be retrieved.",
+            )
+
+        return {
+            "success": True,
+            "message": "Vendor added successfully.",
+            "vendor": serialize_vendor_for_owner(created_vendor),
+        }
+
+    except DuplicateKeyError:
+        raise HTTPException(
+            status_code=409,
+            detail="A vendor with this information already exists.",
+        )
+
+    except PyMongoError:
+        raise HTTPException(
+            status_code=500,
+            detail="Unable to create vendor.",
+        )
+
+# ---------------------------------------------------------
 # ADMIN: LIST VENDOR APPLICATIONS
 # GET /api/vendors/admin/applications
 # ---------------------------------------------------------
